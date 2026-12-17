@@ -1,5 +1,5 @@
 const http = require("http");
-// const { Server } = require("socket.io");
+const mongoose = require("mongoose");
 require("dotenv").config();
 
 const app = require("./src/app");
@@ -8,40 +8,50 @@ const initializeSocket = require("./src/sockets/socketServer");
 
 const PORT = process.env.PORT || 5000;
 
-// Create HTTP server using Express app
-const server = http.createServer(app);
+if (!process.env.JWT_SECRET) {
+  console.error("Startup failed: JWT_SECRET is not configured");
+  process.exit(1);
+}
 
+const server = http.createServer(app);
 const io = initializeSocket(server);
 app.set("io", io);
 
-// Create Socket.IO server
-// const io = new Server(server, {
-//   cors: {
-//     origin: process.env.CLIENT_URL || "http://localhost:5173",
-//     methods: ["GET", "POST"],
-//     credentials: true,
-//   },
-// });
+let isShuttingDown = false;
 
-// Socket.IO connection
-// io.on("connection", (socket) => {
-//   console.log(`Socket connected: ${socket.id}`);
+const gracefulShutdown = (signal) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\nReceived ${signal}. Shutting down gracefully...`);
 
-//   socket.on("disconnect", () => {
-//     console.log(`Socket disconnected: ${socket.id}`);
-//   });
-// });
+  io.close(() => {
+    server.close(async () => {
+      try {
+        await mongoose.connection.close();
+      } catch (err) {
+        console.error("Error closing MongoDB connection:", err.message);
+      }
+      process.exit(0);
+    });
+  });
 
-// Start server
+  setTimeout(() => {
+    console.error("Forced shutdown after timeout");
+    process.exit(1);
+  }, 10000).unref();
+};
+
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+
 const startServer = async () => {
   try {
-    // Connect MongoDB
     await connectDB();
 
-    server.listen(PORT,"0.0.0.0", () => {
+    server.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on port ${PORT}`);
       console.log(`http://localhost:${PORT}`);
-      console.log(`🔌 Socket.IO initialized`);
+      console.log("Socket.IO initialized");
     });
   } catch (error) {
     console.error("Failed to start server:", error.message);
@@ -49,7 +59,4 @@ const startServer = async () => {
   }
 };
 
-
-
 startServer();
-

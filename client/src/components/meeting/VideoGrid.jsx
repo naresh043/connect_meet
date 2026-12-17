@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo } from "react";
-import { Check, Copy, MonitorUp, Users } from "lucide-react";
+import { Check, Copy, MonitorUp, Pin, Users } from "lucide-react";
 
 import VideoTile from "./VideoTile";
 import useClipboard from "../../hooks/useClipboard";
@@ -21,8 +21,11 @@ const VideoGrid = ({
   isMuted,
   isCameraOff,
   isScreenSharing = false,
+  isHandRaised = false,
   isHost = false,
   meetingId,
+  pinnedTileKey = null,
+  onTogglePin,
 }) => {
   const { isCopied, copy } = useClipboard();
   const { showToast } = useToast();
@@ -66,6 +69,7 @@ const VideoGrid = ({
         isHost: Boolean(participant?.isHost),
         isCameraOff: Boolean(participant?.isCameraOff),
         isMuted: Boolean(participant?.isMuted),
+        isHandRaised: Boolean(participant?.isHandRaised),
         isScreenSharing: true,
       };
     }
@@ -81,6 +85,56 @@ const VideoGrid = ({
     remoteParticipants,
     remoteStreams,
   ]);
+
+  const pinnedParticipant = useMemo(() => {
+    if (presenter || !pinnedTileKey) return null;
+
+    if (pinnedTileKey === "local" && localStream) {
+      return {
+        key: "local",
+        isLocal: true,
+        stream: localStream,
+        name: currentUser?.name || "You",
+        isHost,
+        isCameraOff,
+        isMuted,
+        isHandRaised,
+      };
+    }
+
+    const remoteMatch = remoteParticipants.find(
+      ([socketId]) => socketId === pinnedTileKey,
+    );
+
+    if (remoteMatch) {
+      const [socketId, participant] = remoteMatch;
+      return {
+        key: socketId,
+        isLocal: false,
+        stream: remoteStreams?.[socketId],
+        name: participant?.name || "Participant",
+        isHost: Boolean(participant?.isHost),
+        isCameraOff: Boolean(participant?.isCameraOff),
+        isMuted: Boolean(participant?.isMuted),
+        isHandRaised: Boolean(participant?.isHandRaised),
+      };
+    }
+
+    return null;
+  }, [
+    presenter,
+    pinnedTileKey,
+    localStream,
+    currentUser?.name,
+    isHost,
+    isCameraOff,
+    isMuted,
+    isHandRaised,
+    remoteParticipants,
+    remoteStreams,
+  ]);
+
+  const spotlightTile = presenter || pinnedParticipant;
 
   const gridClass = useMemo(() => {
     return GRID_CLASSES[totalParticipants] || GRID_CLASSES.default;
@@ -110,7 +164,7 @@ const VideoGrid = ({
           </span>
         </div>
 
-        {presenter && (
+        {presenter ? (
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-300">
             <MonitorUp size={13} />
             <span>
@@ -119,28 +173,46 @@ const VideoGrid = ({
                 : `${presenter.name} is presenting`}
             </span>
           </div>
+        ) : (
+          pinnedParticipant && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-300">
+              <Pin size={13} />
+              <span>Pinned: {pinnedParticipant.name}</span>
+            </div>
+          )
         )}
       </div>
 
-      {/* SPOTLIGHT LAYOUT WHEN SCREEN SHARING */}
-      {presenter ? (
+      {/* SPOTLIGHT LAYOUT WHEN SCREEN SHARING OR PINNED */}
+      {spotlightTile ? (
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
           <div className="min-w-0">
             <VideoTile
-              stream={presenter.stream}
-              name={presenter.name}
-              muted={presenter.isLocal}
-              isLocal={presenter.isLocal}
-              isHost={presenter.isHost}
-              isCameraOff={presenter.isCameraOff}
-              isMuted={presenter.isMuted}
-              isScreenSharing
+              stream={spotlightTile.stream}
+              name={spotlightTile.name}
+              muted={spotlightTile.isLocal}
+              isLocal={spotlightTile.isLocal}
+              isHost={spotlightTile.isHost}
+              isCameraOff={spotlightTile.isCameraOff}
+              isMuted={spotlightTile.isMuted}
+              isHandRaised={
+                spotlightTile.isLocal
+                  ? isHandRaised
+                  : Boolean(spotlightTile.isHandRaised)
+              }
+              isScreenSharing={Boolean(presenter)}
               isSpotlight
+              isPinned={Boolean(pinnedParticipant && !presenter)}
+              onTogglePin={
+                !presenter && onTogglePin
+                  ? () => onTogglePin(spotlightTile.key)
+                  : undefined
+              }
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:flex lg:max-h-[72vh] lg:flex-col lg:overflow-y-auto lg:pr-1">
-            {!presenter.isLocal && localStream && (
+            {!spotlightTile.isLocal && localStream && (
               <VideoTile
                 stream={localStream}
                 name={currentUser?.name || "You"}
@@ -149,11 +221,18 @@ const VideoGrid = ({
                 isHost={isHost}
                 isCameraOff={isCameraOff}
                 isMuted={isMuted}
+                isHandRaised={isHandRaised}
+                isPinned={pinnedTileKey === "local"}
+                onTogglePin={
+                  !presenter && onTogglePin
+                    ? () => onTogglePin("local")
+                    : undefined
+                }
               />
             )}
 
             {remoteParticipants
-              .filter(([socketId]) => socketId !== presenter.key)
+              .filter(([socketId]) => socketId !== spotlightTile.key)
               .map(([socketId, participant]) => (
                 <VideoTile
                   key={socketId}
@@ -164,6 +243,13 @@ const VideoGrid = ({
                   isHost={Boolean(participant?.isHost)}
                   isCameraOff={Boolean(participant?.isCameraOff)}
                   isMuted={Boolean(participant?.isMuted)}
+                  isHandRaised={Boolean(participant?.isHandRaised)}
+                  isPinned={pinnedTileKey === socketId}
+                  onTogglePin={
+                    !presenter && onTogglePin
+                      ? () => onTogglePin(socketId)
+                      : undefined
+                  }
                 />
               ))}
           </div>
@@ -182,6 +268,9 @@ const VideoGrid = ({
               isHost={isHost}
               isCameraOff={isCameraOff}
               isMuted={isMuted}
+              isHandRaised={isHandRaised}
+              isPinned={pinnedTileKey === "local"}
+              onTogglePin={onTogglePin ? () => onTogglePin("local") : undefined}
             />
           )}
 
@@ -195,6 +284,9 @@ const VideoGrid = ({
               isHost={Boolean(participant?.isHost)}
               isCameraOff={Boolean(participant?.isCameraOff)}
               isMuted={Boolean(participant?.isMuted)}
+              isHandRaised={Boolean(participant?.isHandRaised)}
+              isPinned={pinnedTileKey === socketId}
+              onTogglePin={onTogglePin ? () => onTogglePin(socketId) : undefined}
             />
           ))}
         </div>

@@ -2,12 +2,15 @@ import {
   Users,
   X,
   Crown,
+  Hand,
   Mic,
   MicOff,
   Video,
   VideoOff,
   MonitorUp,
   CheckCircle2,
+  UserX,
+  VolumeX,
 } from "lucide-react";
 
 import { useEffect } from "react";
@@ -24,7 +27,11 @@ const ParticipantPanel = ({
   isMuted,
   isCameraOff,
   isScreenSharing = false,
+  isHandRaised = false,
   isHost = false,
+  onMuteParticipant,
+  onMuteAll,
+  onRemoveParticipant,
   onClose,
 }) => {
   const remoteEntries = Object.entries(remoteUsers || {});
@@ -32,6 +39,10 @@ const ParticipantPanel = ({
   const remoteCount = remoteEntries.length;
 
   const participantCount = 1 + remoteCount;
+
+  const raisedHandCount =
+    (isHandRaised ? 1 : 0) +
+    remoteEntries.filter(([, p]) => Boolean(p?.isHandRaised)).length;
 
   /*
    * =====================================================
@@ -279,11 +290,29 @@ const ParticipantPanel = ({
               <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                 In this meeting
               </span>
+
+              {raisedHandCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
+                  <Hand size={10} />
+                  {raisedHandCount}
+                </span>
+              )}
             </div>
 
-            <span className="text-[11px] font-semibold text-slate-500">
-              {participantCount}
-            </span>
+            {isHost && remoteCount > 0 && typeof onMuteAll === "function" ? (
+              <button
+                type="button"
+                onClick={onMuteAll}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
+              >
+                <VolumeX size={11} />
+                Mute all
+              </button>
+            ) : (
+              <span className="text-[11px] font-semibold text-slate-500">
+                {participantCount}
+              </span>
+            )}
           </div>
 
           {/* =================================================
@@ -311,6 +340,7 @@ const ParticipantPanel = ({
               isYou
               isHost={isHost}
               isScreenSharing={isScreenSharing}
+              isHandRaised={isHandRaised}
               muted={isMuted}
               cameraOff={isCameraOff}
             />
@@ -321,6 +351,7 @@ const ParticipantPanel = ({
 
             {remoteEntries.map(([socketId, participant]) => {
               const stream = remoteStreams?.[socketId];
+              const remoteMuted = getRemoteMicStatus(participant, stream);
 
               return (
                 <ParticipantRow
@@ -329,8 +360,20 @@ const ParticipantPanel = ({
                   email={participant?.email}
                   isHost={Boolean(participant?.isHost)}
                   isScreenSharing={Boolean(participant?.isScreenSharing)}
-                  muted={getRemoteMicStatus(participant, stream)}
+                  isHandRaised={Boolean(participant?.isHandRaised)}
+                  muted={remoteMuted}
                   cameraOff={getRemoteCameraStatus(participant, stream)}
+                  canModerate={isHost && !participant?.isHost}
+                  onMute={
+                    !remoteMuted && typeof onMuteParticipant === "function"
+                      ? () => onMuteParticipant(socketId)
+                      : undefined
+                  }
+                  onRemove={
+                    typeof onRemoveParticipant === "function"
+                      ? () => onRemoveParticipant(socketId)
+                      : undefined
+                  }
                 />
               );
             })}
@@ -390,8 +433,12 @@ const ParticipantRow = ({
   isYou = false,
   isHost = false,
   isScreenSharing = false,
+  isHandRaised = false,
   muted = false,
   cameraOff = false,
+  canModerate = false,
+  onMute,
+  onRemove,
 }) => {
   const avatar = (name || "P").trim().charAt(0).toUpperCase() || "P";
 
@@ -544,6 +591,15 @@ const ParticipantRow = ({
       ================================================= */}
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {isHandRaised && (
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400"
+            title="Hand raised"
+          >
+            <Hand size={14} strokeWidth={2} />
+          </div>
+        )}
+
         {isScreenSharing && (
           <div
             className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400"
@@ -556,6 +612,30 @@ const ParticipantRow = ({
         <MediaStatus type="mic" off={muted} />
 
         <MediaStatus type="camera" off={cameraOff} />
+
+        {canModerate && onMute && (
+          <button
+            type="button"
+            onClick={onMute}
+            title={`Mute ${name}`}
+            aria-label={`Mute ${name}`}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <VolumeX size={14} />
+          </button>
+        )}
+
+        {canModerate && onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            title={`Remove ${name}`}
+            aria-label={`Remove ${name}`}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-red-400 dark:hover:bg-red-500/15"
+          >
+            <UserX size={14} />
+          </button>
+        )}
       </div>
     </div>
   );

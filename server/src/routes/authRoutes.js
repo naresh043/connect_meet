@@ -8,8 +8,15 @@ const {
 } = require("../controllers/authController");
 
 const authMiddleware = require("../middleware/authMiddleware");
+const { createRateLimiter } = require("../middleware/rateLimitMiddleware");
 
 const router = express.Router();
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: "Too many authentication attempts. Please try again shortly.",
+});
 
 /*
 =====================================================
@@ -17,16 +24,9 @@ AUTH ROUTES
 =====================================================
 */
 
-// Register
-router.post("/register", registerUser);
-
-// Login
-router.post("/login", loginUser);
-
-// Get current logged-in user
+router.post("/register", authRateLimiter, registerUser);
+router.post("/login", authRateLimiter, loginUser);
 router.get("/me", authMiddleware, getCurrentUser);
-
-// Update current user profile
 router.patch("/me", authMiddleware, updateProfile);
 
 module.exports = router;

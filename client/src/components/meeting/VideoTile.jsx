@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Crown, Mic, MicOff, MonitorUp, VideoOff } from "lucide-react";
+import { Crown, Hand, Mic, MicOff, MonitorUp, Pin, PinOff, VideoOff } from "lucide-react";
 
 const GRADIENT_CLASS = `
   pointer-events-none
@@ -55,7 +55,10 @@ const VideoTile = ({
   isCameraOff = false,
   isMuted = false,
   isScreenSharing = false,
+  isHandRaised = false,
   isSpotlight = false,
+  isPinned = false,
+  onTogglePin,
 }) => {
   const videoRef = useRef(null);
 
@@ -167,17 +170,42 @@ const VideoTile = ({
             Presenting
           </div>
         )}
+
+        {isHandRaised && (
+          <div className="flex items-center gap-1 rounded-full border border-indigo-400/40 bg-indigo-600/90 px-2.5 py-1 text-[10px] font-semibold text-white shadow-sm backdrop-blur-md">
+            <Hand size={11} />
+            Hand raised
+          </div>
+        )}
       </div>
 
-      {/* TOP RIGHT CAMERA OFF */}
-      {isCameraOff && !isScreenSharing && (
-        <div
-          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-red-500/90 text-white shadow-sm sm:h-9 sm:w-9"
-          aria-label="Camera off"
-        >
-          <VideoOff size={15} />
-        </div>
-      )}
+      {/* TOP RIGHT CAMERA OFF & PIN */}
+      <div className="absolute right-3 top-3 flex items-center gap-1.5">
+        {typeof onTogglePin === "function" && (
+          <button
+            type="button"
+            onClick={onTogglePin}
+            title={isPinned ? "Unpin video" : "Pin video"}
+            aria-label={isPinned ? `Unpin ${name}` : `Pin ${name}`}
+            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 backdrop-blur-md transition-opacity sm:h-9 sm:w-9 ${
+              isPinned
+                ? "bg-indigo-600 text-white opacity-100"
+                : "bg-black/60 text-slate-200 opacity-0 hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
+            }`}
+          >
+            {isPinned ? <PinOff size={15} /> : <Pin size={15} />}
+          </button>
+        )}
+
+        {isCameraOff && !isScreenSharing && (
+          <div
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-red-500/90 text-white shadow-sm sm:h-9 sm:w-9"
+            aria-label="Camera off"
+          >
+            <VideoOff size={15} />
+          </div>
+        )}
+      </div>
 
       {/* BOTTOM NAME + MIC */}
       <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-3">
