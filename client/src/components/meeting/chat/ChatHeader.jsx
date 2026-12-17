@@ -2,14 +2,14 @@ import { MessageCircle, X } from "lucide-react";
 
 const ChatHeader = ({ onClose, messageCount }) => {
   return (
-    <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
       <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-400">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400">
           <MessageCircle size={18} />
         </div>
 
         <div>
-          <h2 className="text-sm font-semibold text-white">
+          <h2 className="text-sm font-semibold text-slate-950 dark:text-white">
             Meeting Chat
           </h2>
 
@@ -31,13 +31,16 @@ const ChatHeader = ({ onClose, messageCount }) => {
           items-center
           justify-center
           rounded-lg
-          text-slate-400
+          text-slate-500
           transition
-          hover:bg-slate-800
-          hover:text-white
+          hover:bg-slate-100
+          hover:text-slate-900
           focus:outline-none
           focus:ring-2
           focus:ring-indigo-500/40
+          dark:text-slate-400
+          dark:hover:bg-slate-800
+          dark:hover:text-white
         "
       >
         <X size={18} />

@@ -4,7 +4,6 @@ import { Provider } from "react-redux";
 import App from "./App";
 import store from "./store/store";
 
-import "./index.css";
 import "./App.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";

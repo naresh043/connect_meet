@@ -153,7 +153,7 @@ const AppNavbar = () => {
                 className="cursor-pointer gap-2"
               >
                 {isDark ? <Sun size={15} /> : <Moon size={15} />}
-                {isDark ? "Light theme" : "Dark theme"}
+                {isDark ? "Light mode" : "Dark mode"}
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />

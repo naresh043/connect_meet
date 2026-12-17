@@ -784,20 +784,20 @@ const LeaveConfirmationModal = ({
       aria-modal="true"
       aria-labelledby="leave-meeting-title"
     >
-      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/50">
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/50">
         <div className="p-6">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-400">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
             <AlertTriangle size={22} />
           </div>
 
           <h2
             id="leave-meeting-title"
-            className="mt-5 text-lg font-semibold text-white"
+            className="mt-5 text-lg font-semibold text-slate-950 dark:text-white"
           >
             {isHost ? "Leave or end meeting?" : "Leave meeting?"}
           </h2>
 
-          <p className="mt-2 text-sm leading-6 text-slate-400">
+          <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
             {isHost
               ? "You can leave just for yourself, or end this meeting for every participant."
               : "Are you sure you want to leave this meeting? Your camera, microphone and connection will be disconnected."}
@@ -830,7 +830,7 @@ const LeaveConfirmationModal = ({
                 type="button"
                 onClick={onCancel}
                 disabled={busy}
-                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-4 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 Cancel
               </button>
@@ -839,10 +839,10 @@ const LeaveConfirmationModal = ({
                 type="button"
                 onClick={onConfirmLeave}
                 disabled={busy}
-                className={`flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   isHost
-                    ? "border border-slate-700 bg-slate-800 hover:bg-slate-700"
-                    : "bg-red-600 hover:bg-red-700"
+                    ? "border border-slate-200 bg-slate-100 text-slate-900 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                    : "bg-red-600 text-white hover:bg-red-700"
                 }`}
               >
                 {isLeaving ? (

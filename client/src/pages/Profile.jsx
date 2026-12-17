@@ -187,6 +187,7 @@ const Profile = () => {
                   <button
                     type="button"
                     onClick={() => setTheme("light")}
+                    aria-pressed={!isDark}
                     className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all ${
                       !isDark
                         ? "border-indigo-600 bg-indigo-50 text-indigo-600"
@@ -200,10 +201,11 @@ const Profile = () => {
                   <button
                     type="button"
                     onClick={() => setTheme("dark")}
+                    aria-pressed={isDark}
                     className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all ${
                       isDark
                         ? "border-indigo-500 bg-indigo-500/15 text-indigo-300"
-                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:bg-slate-800"
                     }`}
                   >
                     <Moon size={15} />

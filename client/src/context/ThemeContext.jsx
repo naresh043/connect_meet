@@ -1,38 +1,51 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { ThemeContext } from "./themeContextValue";
 
 const THEME_STORAGE_KEY = "connectmeet_theme";
+const VALID_THEMES = new Set(["light", "dark"]);
 
-const getInitialTheme = () => {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "dark" || saved === "light") {
-      return saved;
-    }
-
-    if (
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
-    ) {
-      return "dark";
-    }
-  } catch {
-    // Ignore storage errors
+const getSystemFallbackTheme = () => {
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+  ) {
+    return "dark";
   }
 
   return "light";
 };
 
-export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState(getInitialTheme);
+const normalizeTheme = (value, fallback = "light") =>
+  VALID_THEMES.has(value) ? value : fallback;
 
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
+const getInitialTheme = () => {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (VALID_THEMES.has(saved)) {
+      return saved;
     }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return getSystemFallbackTheme();
+};
+
+const applyThemeToDocument = (theme) => {
+  if (typeof document === "undefined") return;
+
+  const root = document.documentElement;
+  const isDark = theme === "dark";
+
+  root.classList.toggle("dark", isDark);
+  root.style.colorScheme = isDark ? "dark" : "light";
+};
+
+export const ThemeProvider = ({ children }) => {
+  const [theme, setThemeState] = useState(getInitialTheme);
+
+  useLayoutEffect(() => {
+    applyThemeToDocument(theme);
 
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -41,15 +54,26 @@ export const ThemeProvider = ({ children }) => {
     }
   }, [theme]);
 
+  const setTheme = useCallback((nextTheme) => {
+    setThemeState((prev) => {
+      const candidate =
+        typeof nextTheme === "function" ? nextTheme(prev) : nextTheme;
+      return normalizeTheme(candidate, prev);
+    });
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
   const value = useMemo(
     () => ({
       theme,
       isDark: theme === "dark",
       setTheme,
-      toggleTheme: () =>
-        setTheme((prev) => (prev === "dark" ? "light" : "dark")),
+      toggleTheme,
     }),
-    [theme],
+    [theme, setTheme, toggleTheme],
   );
 
   return (

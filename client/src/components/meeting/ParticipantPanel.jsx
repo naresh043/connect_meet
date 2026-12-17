@@ -122,14 +122,17 @@ const ParticipantPanel = ({
             h-full
             flex-col
             overflow-hidden
-            border-slate-800
-            bg-slate-950
+            border-slate-200
+            bg-white
             shadow-2xl
-            shadow-black/40
+            shadow-slate-900/15
             sm:h-auto
             sm:max-h-[calc(100vh-100px)]
             sm:rounded-2xl
             sm:border
+            dark:border-slate-800
+            dark:bg-slate-950
+            dark:shadow-black/40
           "
         >
           {/* =================================================
@@ -143,9 +146,10 @@ const ParticipantPanel = ({
               items-center
               justify-between
               border-b
-              border-slate-800
+              border-slate-200
               px-4
               py-4
+              dark:border-slate-800
             "
           >
             <div className="flex min-w-0 items-center gap-3">
@@ -160,8 +164,10 @@ const ParticipantPanel = ({
                   items-center
                   justify-center
                   rounded-xl
-                  bg-indigo-500/10
-                  text-indigo-400
+                  bg-indigo-50
+                  text-indigo-600
+                  dark:bg-indigo-500/10
+                  dark:text-indigo-400
                 "
               >
                 <Users size={18} strokeWidth={2.2} />
@@ -175,7 +181,8 @@ const ParticipantPanel = ({
                   className="
                     text-sm
                     font-semibold
-                    text-white
+                    text-slate-950
+                    dark:text-white
                   "
                 >
                   Participants
@@ -203,15 +210,18 @@ const ParticipantPanel = ({
                 items-center
                 justify-center
                 rounded-lg
-                text-slate-400
+                text-slate-500
                 transition-all
                 duration-200
                 cursor-pointer
                 focus:outline-none
                 focus:ring-2
                 focus:ring-indigo-500/40
-                hover:bg-slate-800
-                hover:text-white
+                hover:bg-slate-100
+                hover:text-slate-900
+                dark:text-slate-400
+                dark:hover:bg-slate-800
+                dark:hover:text-white
               "
             >
               <X size={18} strokeWidth={2.2} />
@@ -229,10 +239,12 @@ const ParticipantPanel = ({
               items-center
               justify-between
               border-b
-              border-slate-800/80
-              bg-slate-900/40
+              border-slate-200/80
+              bg-slate-50
               px-4
               py-2.5
+              dark:border-slate-800/80
+              dark:bg-slate-900/40
             "
           >
             <div className="flex items-center gap-2">
@@ -245,8 +257,9 @@ const ParticipantPanel = ({
                     w-full
                     animate-ping
                     rounded-full
-                    bg-emerald-400
+                    bg-emerald-500
                     opacity-50
+                    dark:bg-emerald-400
                   "
                 />
 
@@ -257,12 +270,13 @@ const ParticipantPanel = ({
                     h-2
                     w-2
                     rounded-full
-                    bg-emerald-400
+                    bg-emerald-500
+                    dark:bg-emerald-400
                   "
                 />
               </span>
 
-              <span className="text-[11px] font-medium text-slate-400">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                 In this meeting
               </span>
             </div>
@@ -337,19 +351,22 @@ const ParticipantPanel = ({
                     justify-center
                     rounded-xl
                     border
-                    border-slate-800
-                    bg-slate-900
-                    text-slate-600
+                    border-slate-200
+                    bg-slate-50
+                    text-slate-400
+                    dark:border-slate-800
+                    dark:bg-slate-900
+                    dark:text-slate-600
                   "
                 >
                   <Users size={21} strokeWidth={1.8} />
                 </div>
 
-                <p className="mt-3 text-sm font-medium text-slate-400">
+                <p className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-400">
                   You are the only participant
                 </p>
 
-                <p className="mx-auto mt-1.5 max-w-[220px] text-xs leading-5 text-slate-600">
+                <p className="mx-auto mt-1.5 max-w-[220px] text-xs leading-5 text-slate-500 dark:text-slate-600">
                   Share the meeting link to invite someone to this meeting.
                 </p>
               </div>
@@ -386,12 +403,14 @@ const ParticipantRow = ({
         items-center
         gap-3
         border-b
-        border-slate-800/80
+        border-slate-200/80
         px-4
         py-3
         transition-colors
         duration-150
-        hover:bg-slate-900/60
+        hover:bg-slate-50
+        dark:border-slate-800/80
+        dark:hover:bg-slate-900/60
       "
     >
       {/* =================================================
@@ -408,7 +427,7 @@ const ParticipantRow = ({
           items-center
           justify-center
           rounded-full
-          ${isYou ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"}
+          ${isYou ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}
         `}
       >
         <span className="text-sm font-semibold">{avatar}</span>
@@ -424,8 +443,10 @@ const ParticipantRow = ({
             w-2.5
             rounded-full
             border-2
-            border-slate-950
-            bg-emerald-400
+            border-white
+            bg-emerald-500
+            dark:border-slate-950
+            dark:bg-emerald-400
           "
           title="Connected"
         />
@@ -443,7 +464,8 @@ const ParticipantRow = ({
               truncate
               text-sm
               font-medium
-              text-white
+              text-slate-950
+              dark:text-white
             "
             title={name}
           >
@@ -455,12 +477,14 @@ const ParticipantRow = ({
               className="
                 shrink-0
                 rounded-full
-                bg-indigo-500/10
+                bg-indigo-50
                 px-2
                 py-0.5
                 text-[10px]
                 font-semibold
-                text-indigo-400
+                text-indigo-600
+                dark:bg-indigo-500/10
+                dark:text-indigo-400
               "
             >
               You
@@ -475,12 +499,14 @@ const ParticipantRow = ({
                 items-center
                 gap-1
                 rounded-full
-                bg-indigo-600/20
+                bg-indigo-100
                 px-2
                 py-0.5
                 text-[10px]
                 font-semibold
-                text-indigo-300
+                text-indigo-700
+                dark:bg-indigo-600/20
+                dark:text-indigo-300
               "
             >
               <Crown size={10} />
@@ -495,7 +521,8 @@ const ParticipantRow = ({
               mt-0.5
               truncate
               text-xs
-              text-slate-600
+              text-slate-500
+              dark:text-slate-400
             "
             title={email}
           >
@@ -505,7 +532,9 @@ const ParticipantRow = ({
           <div className="mt-0.5 flex items-center gap-1">
             <CheckCircle2 size={10} className="text-emerald-500" />
 
-            <span className="text-[10px] text-slate-600">Connected</span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              Connected
+            </span>
           </div>
         )}
       </div>
@@ -517,7 +546,7 @@ const ParticipantRow = ({
       <div className="flex shrink-0 items-center gap-1.5">
         {isScreenSharing && (
           <div
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400"
             title="Presenting screen"
           >
             <MonitorUp size={14} strokeWidth={2} />
@@ -552,7 +581,11 @@ const MediaStatus = ({ type, off }) => {
         items-center
         justify-center
         rounded-lg
-        ${off ? "bg-red-500/10 text-red-400" : "bg-slate-900 text-slate-500"}
+        ${
+          off
+            ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"
+            : "bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-500"
+        }
       `}
       title={
         isMic
