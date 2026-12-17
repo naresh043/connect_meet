@@ -150,10 +150,75 @@ const getCurrentUser = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      user,
+      user: {
+        id: user._id,
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+      },
     });
   } catch (error) {
     console.error("Get Current User Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+/*
+=====================================================
+UPDATE PROFILE
+PATCH /api/auth/me
+=====================================================
+*/
+
+const updateProfile = async (req, res) => {
+  try {
+    const { name } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Name is required",
+      });
+    }
+
+    const cleanName = name.trim();
+
+    if (cleanName.length > 80) {
+      return res.status(400).json({
+        success: false,
+        message: "Name cannot exceed 80 characters",
+      });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user.userId,
+      { $set: { name: cleanName } },
+      { new: true },
+    ).select("-password");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Profile updated successfully",
+      user: {
+        id: user._id,
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+      },
+    });
+  } catch (error) {
+    console.error("Update Profile Error:", error);
 
     return res.status(500).json({
       success: false,
@@ -166,4 +231,5 @@ module.exports = {
   registerUser,
   loginUser,
   getCurrentUser,
+  updateProfile,
 };

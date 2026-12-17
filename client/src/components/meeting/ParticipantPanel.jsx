@@ -1,11 +1,12 @@
 import {
   Users,
   X,
-  User,
+  Crown,
   Mic,
   MicOff,
   Video,
   VideoOff,
+  MonitorUp,
   CheckCircle2,
 } from "lucide-react";
 
@@ -22,6 +23,8 @@ const ParticipantPanel = ({
   remoteStreams,
   isMuted,
   isCameraOff,
+  isScreenSharing = false,
+  isHost = false,
   onClose,
 }) => {
   const remoteEntries = Object.entries(remoteUsers || {});
@@ -292,6 +295,8 @@ const ParticipantPanel = ({
               name={currentUser?.name || "You"}
               email={currentUser?.email}
               isYou
+              isHost={isHost}
+              isScreenSharing={isScreenSharing}
               muted={isMuted}
               cameraOff={isCameraOff}
             />
@@ -308,6 +313,8 @@ const ParticipantPanel = ({
                   key={socketId}
                   name={participant?.name || "Participant"}
                   email={participant?.email}
+                  isHost={Boolean(participant?.isHost)}
+                  isScreenSharing={Boolean(participant?.isScreenSharing)}
                   muted={getRemoteMicStatus(participant, stream)}
                   cameraOff={getRemoteCameraStatus(participant, stream)}
                 />
@@ -364,6 +371,8 @@ const ParticipantRow = ({
   name,
   email,
   isYou = false,
+  isHost = false,
+  isScreenSharing = false,
   muted = false,
   cameraOff = false,
 }) => {
@@ -457,6 +466,27 @@ const ParticipantRow = ({
               You
             </span>
           )}
+
+          {isHost && (
+            <span
+              className="
+                inline-flex
+                shrink-0
+                items-center
+                gap-1
+                rounded-full
+                bg-indigo-600/20
+                px-2
+                py-0.5
+                text-[10px]
+                font-semibold
+                text-indigo-300
+              "
+            >
+              <Crown size={10} />
+              Host
+            </span>
+          )}
         </div>
 
         {email ? (
@@ -485,6 +515,15 @@ const ParticipantRow = ({
       ================================================= */}
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {isScreenSharing && (
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400"
+            title="Presenting screen"
+          >
+            <MonitorUp size={14} strokeWidth={2} />
+          </div>
+        )}
+
         <MediaStatus type="mic" off={muted} />
 
         <MediaStatus type="camera" off={cameraOff} />

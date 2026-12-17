@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 
-const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
+const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const mountedRef = useRef(true);
@@ -38,28 +38,6 @@ const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
   const userName = currentUser?.name || "You";
 
   const userInitial = userName.trim().charAt(0).toUpperCase() || "U";
-
-  /*
-   * =====================================================
-   * STOP MEDIA STREAM
-   * =====================================================
-   */
-
-  const stopMediaStream = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => {
-        track.stop();
-      });
-
-      streamRef.current = null;
-    }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-
-    setHasMedia(false);
-  }, []);
 
   /*
    * =====================================================
@@ -239,10 +217,16 @@ const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
 
   useEffect(() => {
     mountedRef.current = true;
+    const videoElement = videoRef.current;
 
-    initializeMedia();
+    const timerId = window.setTimeout(() => {
+      if (mountedRef.current) {
+        initializeMedia();
+      }
+    }, 0);
 
     return () => {
+      window.clearTimeout(timerId);
       mountedRef.current = false;
 
       if (streamRef.current) {
@@ -253,8 +237,8 @@ const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
         streamRef.current = null;
       }
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
+      if (videoElement) {
+        videoElement.srcObject = null;
       }
     };
   }, [initializeMedia]);
@@ -435,7 +419,7 @@ const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
           h-96
           w-96
           rounded-full
-          bg-cyan-600/10
+          bg-indigo-600/10
           blur-3xl
         "
       />
@@ -497,12 +481,12 @@ const PreJoinMeeting = ({ meetingId, currentUser, onJoin }) => {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h1 className="text-base font-bold tracking-tight sm:text-lg">
-                    Ready to join?
+                  <h1 className="truncate text-base font-bold tracking-tight sm:text-lg">
+                    {meetingTitle ? `Join "${meetingTitle}"` : "Ready to join?"}
                   </h1>
 
                   {mediaReady && (
-                    <CheckCircle2 size={16} className="text-emerald-400" />
+                    <CheckCircle2 size={16} className="shrink-0 text-emerald-400" />
                   )}
                 </div>
 

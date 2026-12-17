@@ -13,6 +13,8 @@ const SOCKET_EVENTS = {
   USER_JOINED: "user-joined",
   USER_LEFT: "user-left",
   MEETING_ENDED: "meeting-ended",
+  MEETING_LOCK_CHANGED: "meeting-lock-changed",
+  MEETING_ERROR: "meeting-error",
   // =====================================================
   // WEBRTC SIGNALING
   // =====================================================

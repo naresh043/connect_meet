@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -15,11 +15,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { registerUser } from "../features/auth/authSlice";
+import { clearAuthError, registerUser } from "../features/auth/authSlice";
+import ThemeToggle from "../components/layout/ThemeToggle";
+import { useToast } from "../context/toastContextValue";
 
 const Register = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { showToast } = useToast();
 
   const { isLoading, error } = useSelector((state) => state.auth);
 
@@ -28,6 +31,10 @@ const Register = () => {
     email: "",
     password: "",
   });
+
+  useEffect(() => {
+    dispatch(clearAuthError());
+  }, [dispatch]);
 
   const handleChange = (event) => {
     setFormData({
@@ -46,6 +53,11 @@ const Register = () => {
     const result = await dispatch(registerUser(formData));
 
     if (registerUser.fulfilled.match(result)) {
+      showToast({
+        type: "success",
+        title: "Account created",
+        description: "You can now sign in with your credentials.",
+      });
       navigate("/login");
     }
   };
@@ -57,80 +69,51 @@ const Register = () => {
     !formData.password.trim();
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#F6F7FB] px-4 py-8 text-slate-900 sm:px-6">
-      {/* Background decoration */}
-      <div className="pointer-events-none absolute -left-32 -top-32 h-80 w-80 rounded-full bg-indigo-100/60 blur-3xl" />
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 px-4 py-8 text-slate-900 sm:px-6 dark:bg-slate-950 dark:text-slate-100">
+      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+        <ThemeToggle />
+      </div>
 
-      <div className="pointer-events-none absolute -bottom-32 -right-32 h-80 w-80 rounded-full bg-cyan-100/50 blur-3xl" />
+      <div className="pointer-events-none absolute -left-32 -top-32 h-80 w-80 rounded-full bg-indigo-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-32 -right-32 h-80 w-80 rounded-full bg-indigo-500/10 blur-3xl" />
 
-      {/* Register Card */}
       <div className="relative w-full max-w-md">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-8">
-          {/* Logo / Brand */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-8 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-col items-center text-center">
-            <div
-              className="
-                flex
-                h-12
-                w-12
-                items-center
-                justify-center
-                rounded-xl
-                bg-indigo-600
-                text-white
-                shadow-md
-                shadow-indigo-200/60
-              "
+            <Link
+              to="/"
+              className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-md shadow-indigo-500/20"
             >
               <Video size={21} strokeWidth={2.2} />
-            </div>
+            </Link>
 
             <div className="mt-4 flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
                 Create account
               </h1>
-
-              <Sparkles size={17} className="text-indigo-500" strokeWidth={2} />
+              <Sparkles
+                size={17}
+                className="text-indigo-500"
+                strokeWidth={2}
+              />
             </div>
 
-            <p className="mt-1.5 text-sm text-slate-500">
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               Join ConnectMeet and start connecting
             </p>
           </div>
 
-          {/* Error */}
           {error && (
-            <div
-              className="
-                mt-6
-                rounded-xl
-                border
-                border-red-100
-                bg-red-50
-                px-4
-                py-3
-                text-sm
-                font-medium
-                text-red-600
-              "
-            >
+            <div className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
               {error}
             </div>
           )}
 
-          {/* Form */}
           <form onSubmit={handleSubmit} className="mt-7 space-y-5">
-            {/* Name */}
             <div>
               <label
                 htmlFor="name"
-                className="
-                  mb-2
-                  block
-                  text-sm
-                  font-semibold
-                  text-slate-700
-                "
+                className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
               >
                 Full name
               </label>
@@ -138,15 +121,7 @@ const Register = () => {
               <div className="relative">
                 <User
                   size={17}
-                  strokeWidth={2}
-                  className="
-                    pointer-events-none
-                    absolute
-                    left-3.5
-                    top-1/2
-                    -translate-y-1/2
-                    text-slate-400
-                  "
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
                 />
 
                 <Input
@@ -159,41 +134,15 @@ const Register = () => {
                   autoComplete="name"
                   disabled={isLoading}
                   required
-                  className="
-                    h-12
-                    rounded-xl
-                    border-slate-200
-                    bg-slate-50/70
-                    pl-10
-                    pr-4
-                    text-sm
-                    font-medium
-                    text-slate-900
-                    shadow-none
-                    transition
-                    placeholder:text-slate-400
-                    focus:border-indigo-400
-                    focus:bg-white
-                    focus:ring-4
-                    focus:ring-indigo-500/10
-                    disabled:cursor-not-allowed
-                    disabled:opacity-60
-                  "
+                  className="h-12 rounded-xl border-slate-200 bg-slate-50/70 pl-10 pr-4 text-sm font-medium text-slate-900 shadow-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-500/10 dark:border-slate-800 dark:bg-slate-950 dark:text-white dark:focus:bg-slate-950"
                 />
               </div>
             </div>
 
-            {/* Email */}
             <div>
               <label
                 htmlFor="email"
-                className="
-                  mb-2
-                  block
-                  text-sm
-                  font-semibold
-                  text-slate-700
-                "
+                className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
               >
                 Email address
               </label>
@@ -201,15 +150,7 @@ const Register = () => {
               <div className="relative">
                 <Mail
                   size={17}
-                  strokeWidth={2}
-                  className="
-                    pointer-events-none
-                    absolute
-                    left-3.5
-                    top-1/2
-                    -translate-y-1/2
-                    text-slate-400
-                  "
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
                 />
 
                 <Input
@@ -222,41 +163,15 @@ const Register = () => {
                   autoComplete="email"
                   disabled={isLoading}
                   required
-                  className="
-                    h-12
-                    rounded-xl
-                    border-slate-200
-                    bg-slate-50/70
-                    pl-10
-                    pr-4
-                    text-sm
-                    font-medium
-                    text-slate-900
-                    shadow-none
-                    transition
-                    placeholder:text-slate-400
-                    focus:border-indigo-400
-                    focus:bg-white
-                    focus:ring-4
-                    focus:ring-indigo-500/10
-                    disabled:cursor-not-allowed
-                    disabled:opacity-60
-                  "
+                  className="h-12 rounded-xl border-slate-200 bg-slate-50/70 pl-10 pr-4 text-sm font-medium text-slate-900 shadow-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-500/10 dark:border-slate-800 dark:bg-slate-950 dark:text-white dark:focus:bg-slate-950"
                 />
               </div>
             </div>
 
-            {/* Password */}
             <div>
               <label
                 htmlFor="password"
-                className="
-                  mb-2
-                  block
-                  text-sm
-                  font-semibold
-                  text-slate-700
-                "
+                className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
               >
                 Password
               </label>
@@ -264,15 +179,7 @@ const Register = () => {
               <div className="relative">
                 <Lock
                   size={17}
-                  strokeWidth={2}
-                  className="
-                    pointer-events-none
-                    absolute
-                    left-3.5
-                    top-1/2
-                    -translate-y-1/2
-                    text-slate-400
-                  "
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
                 />
 
                 <Input
@@ -286,26 +193,7 @@ const Register = () => {
                   minLength={6}
                   disabled={isLoading}
                   required
-                  className="
-                    h-12
-                    rounded-xl
-                    border-slate-200
-                    bg-slate-50/70
-                    pl-10
-                    pr-4
-                    text-sm
-                    font-medium
-                    text-slate-900
-                    shadow-none
-                    transition
-                    placeholder:text-slate-400
-                    focus:border-indigo-400
-                    focus:bg-white
-                    focus:ring-4
-                    focus:ring-indigo-500/10
-                    disabled:cursor-not-allowed
-                    disabled:opacity-60
-                  "
+                  className="h-12 rounded-xl border-slate-200 bg-slate-50/70 pl-10 pr-4 text-sm font-medium text-slate-900 shadow-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-500/10 dark:border-slate-800 dark:bg-slate-950 dark:text-white dark:focus:bg-slate-950"
                 />
               </div>
 
@@ -314,35 +202,10 @@ const Register = () => {
               </p>
             </div>
 
-            {/* Register Button */}
             <Button
               type="submit"
               disabled={isDisabled}
-              className="
-                h-12
-                w-full
-                rounded-xl
-                bg-indigo-600
-                px-5
-                text-sm
-                font-semibold
-                text-white
-                shadow-md
-                shadow-indigo-200/50
-                transition-all
-                duration-200
-                cursor-pointer
-                hover:-translate-y-0.5
-                hover:bg-indigo-700
-                hover:shadow-lg
-                hover:shadow-indigo-200/60
-                focus:ring-4
-                focus:ring-indigo-500/20
-                disabled:translate-y-0
-                disabled:cursor-not-allowed
-                disabled:opacity-50
-                disabled:shadow-none
-              "
+              className="h-12 w-full cursor-pointer rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-indigo-700 hover:shadow-lg disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
             >
               {isLoading ? (
                 <>
@@ -358,31 +221,23 @@ const Register = () => {
             </Button>
           </form>
 
-          {/* Login */}
           <div className="mt-7">
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-100" />
+                <div className="w-full border-t border-slate-100 dark:border-slate-800" />
               </div>
-
               <div className="relative flex justify-center">
-                <span className="bg-white px-3 text-xs text-slate-400">
+                <span className="bg-white px-3 text-xs text-slate-400 dark:bg-slate-900">
                   Already a member?
                 </span>
               </div>
             </div>
 
-            <p className="mt-5 text-center text-sm text-slate-500">
+            <p className="mt-5 text-center text-sm text-slate-500 dark:text-slate-400">
               Already have an account?{" "}
               <Link
                 to="/login"
-                className="
-                  font-semibold
-                  text-indigo-600
-                  transition-colors
-                  hover:text-indigo-700
-                  hover:underline
-                "
+                className="font-semibold text-indigo-600 transition-colors hover:text-indigo-700 hover:underline dark:text-indigo-400"
               >
                 Login
               </Link>
@@ -390,7 +245,6 @@ const Register = () => {
           </div>
         </div>
 
-        {/* Footer */}
         <p className="mt-5 text-center text-xs text-slate-400">
           Secure video meetings, made simple.
         </p>

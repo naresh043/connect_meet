@@ -1,19 +1,23 @@
 import {
   AlertTriangle,
-  CheckCircle2,
+  CalendarClock,
   Home,
   Loader2,
+  Lock,
   PhoneOff,
-  RotateCcw,
+  Power,
+  RefreshCw,
   Wifi,
 } from "lucide-react";
-
 import { useCallback, useEffect, useState } from "react";
-
 import { useNavigate, useParams } from "react-router-dom";
 
 import useWebRTC from "../hooks/useWebRTC";
 import useMeetingTimer from "../hooks/useMeetingTimer";
+import meetingService from "../services/meetingService";
+import SOCKET_EVENTS from "../socket/socketEvents";
+import { useToast } from "../context/toastContextValue";
+import { formatDateTime } from "../utils/meetingUtils";
 
 import PreJoinMeeting from "../components/meeting/PreJoinMeeting";
 import MeetingHeader from "../components/meeting/MeetingHeader";
@@ -21,71 +25,257 @@ import ParticipantPanel from "../components/meeting/ParticipantPanel";
 import VideoGrid from "../components/meeting/VideoGrid";
 import MeetingControls from "../components/meeting/MeetingControls";
 import ChatPanel from "../components/meeting/chat/ChatPanel";
-/*
- * =====================================================
- * MAIN MEETING PAGE
- * =====================================================
- */
+import MeetingLoading from "../components/meeting/MeetingLoading";
+import MeetingEnded from "../components/meeting/MeetingEnded";
 
 const Meeting = () => {
-  const { meetingId } = useParams();
+  const { meetingId: rawMeetingId } = useParams();
   const navigate = useNavigate();
 
-  const [hasJoined, setHasJoined] = useState(false);
+  const meetingId = (rawMeetingId || "").trim().toUpperCase();
 
-  /*
-   * Get current user only once.
-   */
+  const [hasJoined, setHasJoined] = useState(false);
+  const [joinSettings, setJoinSettings] = useState({
+    isMuted: false,
+    isCameraOff: false,
+  });
+
+  const [meetingInfo, setMeetingInfo] = useState(null);
+  const [isValidating, setIsValidating] = useState(true);
+  const [accessError, setAccessError] = useState(null);
+
   const [currentUser] = useState(() => {
     try {
       const storedUser = localStorage.getItem("connectmeet_user");
-
       return storedUser ? JSON.parse(storedUser) : null;
-    } catch (error) {
-      console.error("Failed to load current user:", error);
-
+    } catch {
       return null;
     }
   });
 
-  /*
-   * =====================================================
-   * JOIN MEETING
-   * =====================================================
-   */
+  const validateAndJoinMeeting = useCallback(async () => {
+    if (!meetingId) {
+      setAccessError({
+        code: "NOT_FOUND",
+        message: "Invalid meeting ID.",
+      });
+      setIsValidating(false);
+      return;
+    }
 
-  const handleJoin = useCallback(() => {
+    try {
+      const response = await meetingService.joinMeeting(meetingId);
+      setMeetingInfo(response.meeting);
+      setAccessError(null);
+    } catch (error) {
+      const status = error?.response?.status;
+      const data = error?.response?.data || {};
+
+      setAccessError({
+        code:
+          data.code ||
+          (status === 404
+            ? "NOT_FOUND"
+            : status === 403
+              ? "LOCKED"
+              : "ERROR"),
+        message: data.message || "Unable to access this meeting.",
+        scheduledFor: data.scheduledFor || null,
+      });
+    } finally {
+      setIsValidating(false);
+    }
+  }, [meetingId]);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!meetingId) {
+        if (active) {
+          setAccessError({
+            code: "NOT_FOUND",
+            message: "Invalid meeting ID.",
+          });
+          setIsValidating(false);
+        }
+        return;
+      }
+
+      try {
+        const response = await meetingService.joinMeeting(meetingId);
+        if (active) {
+          setMeetingInfo(response.meeting);
+          setAccessError(null);
+        }
+      } catch (error) {
+        if (!active) return;
+        const status = error?.response?.status;
+        const data = error?.response?.data || {};
+
+        setAccessError({
+          code:
+            data.code ||
+            (status === 404
+              ? "NOT_FOUND"
+              : status === 403
+                ? "LOCKED"
+                : "ERROR"),
+          message: data.message || "Unable to access this meeting.",
+          scheduledFor: data.scheduledFor || null,
+        });
+      } finally {
+        if (active) {
+          setIsValidating(false);
+        }
+      }
+    };
+
+    run();
+    return () => {
+      active = false;
+    };
+  }, [meetingId]);
+
+  const handleRetryValidation = useCallback(() => {
+    setIsValidating(true);
+    setAccessError(null);
+    validateAndJoinMeeting();
+  }, [validateAndJoinMeeting]);
+
+  const handlePreJoinSubmit = useCallback((settings) => {
+    setJoinSettings({
+      isMuted: Boolean(settings?.isMuted),
+      isCameraOff: Boolean(settings?.isCameraOff),
+    });
     setHasJoined(true);
   }, []);
 
-  /*
-   * =====================================================
-   * PRE-JOIN SCREEN
-   * =====================================================
-   */
+  if (isValidating) {
+    return (
+      <MeetingLoading
+        title="Checking meeting access"
+        message="Verifying room availability and permissions..."
+      />
+    );
+  }
+
+  if (accessError) {
+    return (
+      <MeetingAccessError
+        meetingId={meetingId}
+        error={accessError}
+        onRetry={handleRetryValidation}
+        onReturnDashboard={() => navigate("/dashboard")}
+      />
+    );
+  }
 
   if (!hasJoined) {
     return (
       <PreJoinMeeting
         meetingId={meetingId}
+        meetingTitle={meetingInfo?.title}
         currentUser={currentUser}
-        onJoin={handleJoin}
+        onJoin={handlePreJoinSubmit}
       />
     );
   }
 
-  /*
-   * =====================================================
-   * ACTUAL MEETING ROOM
-   * =====================================================
-   */
-
   return (
     <MeetingRoom
       meetingId={meetingId}
+      meetingInfo={meetingInfo}
+      initialSettings={joinSettings}
       currentUser={currentUser}
       navigate={navigate}
     />
+  );
+};
+
+/*
+ * =====================================================
+ * ACCESS ERROR SCREEN
+ * =====================================================
+ */
+
+const MeetingAccessError = ({
+  meetingId,
+  error,
+  onRetry,
+  onReturnDashboard,
+}) => {
+  const isLocked = error?.code === "LOCKED";
+  const isScheduled = error?.code === "SCHEDULED";
+
+  const title = isLocked
+    ? "Meeting is locked"
+    : isScheduled
+      ? "Meeting hasn't started yet"
+      : error?.code === "ENDED"
+        ? "Meeting has ended"
+        : error?.code === "NOT_FOUND"
+          ? "Meeting not found"
+          : "Unable to join meeting";
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10 text-white">
+      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-7 text-center shadow-2xl">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-red-500/20 bg-red-500/10 text-red-400">
+          {isLocked ? (
+            <Lock size={24} />
+          ) : isScheduled ? (
+            <CalendarClock size={24} className="text-indigo-400" />
+          ) : (
+            <AlertTriangle size={24} />
+          )}
+        </div>
+
+        <h1 className="mt-5 text-xl font-bold tracking-tight text-white">
+          {title}
+        </h1>
+
+        <p className="mt-2 text-sm leading-6 text-slate-400">
+          {error?.message}
+        </p>
+
+        {isScheduled && error?.scheduledFor && (
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 px-4 py-2.5 text-xs text-slate-300">
+            Scheduled for:{" "}
+            <span className="font-semibold text-white">
+              {formatDateTime(error.scheduledFor)}
+            </span>
+          </div>
+        )}
+
+        {meetingId && (
+          <p className="mt-4 font-mono text-xs text-slate-500">
+            Meeting ID: {meetingId}
+          </p>
+        )}
+
+        <div className="mt-7 flex flex-col gap-2.5 sm:flex-row">
+          {(isLocked || isScheduled || error?.code === "ERROR") && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-700"
+            >
+              <RefreshCw size={15} />
+              Try again
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onReturnDashboard}
+            className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+          >
+            <Home size={15} />
+            Back to Dashboard
+          </button>
+        </div>
+      </div>
+    </div>
   );
 };
 
@@ -95,30 +285,138 @@ const Meeting = () => {
  * =====================================================
  */
 
-const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
+const MeetingRoom = ({
+  meetingId,
+  meetingInfo,
+  initialSettings,
+  currentUser,
+  navigate,
+}) => {
+  const { showToast } = useToast();
+
   const [showParticipants, setShowParticipants] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [systemEvents, setSystemEvents] = useState([]);
 
-  /*
-   * Leave confirmation state.
-   */
+  const [isLocked, setIsLocked] = useState(Boolean(meetingInfo?.isLocked));
+  const [isUpdatingLock, setIsUpdatingLock] = useState(false);
+
   const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
-
-  /*
-   * Meeting ended state.
-   */
-  const [meetingEnded, setMeetingEnded] = useState(false);
-
-  /*
-   * Prevent multiple leave operations.
-   */
+  const [meetingEndedState, setMeetingEndedState] = useState(null);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [isEndingForAll, setIsEndingForAll] = useState(false);
 
-  /*
-   * =====================================================
-   * WEBRTC
-   * =====================================================
-   */
+  const isHost = Boolean(meetingInfo?.isHost);
+
+  const pushSystemEvent = useCallback((text) => {
+    setSystemEvents((prev) => [
+      ...prev.slice(-49),
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+  }, []);
+
+  const handleRemoteMeetingEnded = useCallback(() => {
+    setShowLeaveConfirmation(false);
+    setMeetingEndedState({
+      byHost: true,
+      title: "Meeting ended by host",
+      description:
+        "The host has ended this meeting for everyone. Your audio and video have been disconnected.",
+    });
+  }, []);
+
+  const handleLockChanged = useCallback(
+    (nextLocked, silent = false) => {
+      setIsLocked(Boolean(nextLocked));
+      if (!silent) {
+        const msg = nextLocked
+          ? "Meeting locked by host"
+          : "Meeting unlocked by host";
+        pushSystemEvent(msg);
+        showToast({
+          type: "info",
+          title: msg,
+        });
+      }
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleSocketMeetingError = useCallback(
+    (err) => {
+      showToast({
+        type: "error",
+        title: "Meeting error",
+        description: err?.message || "Connection rejected by server.",
+      });
+      setMeetingEndedState({
+        byHost: true,
+        title: "Disconnected from meeting",
+        description: err?.message || "Unable to stay connected to this meeting.",
+      });
+    },
+    [showToast],
+  );
+
+  const handleUserJoined = useCallback(
+    (name) => {
+      pushSystemEvent(`${name} joined the meeting`);
+      showToast({
+        type: "info",
+        title: `${name} joined`,
+      });
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleUserLeft = useCallback(
+    (name) => {
+      pushSystemEvent(`${name} left the meeting`);
+      showToast({
+        type: "info",
+        title: `${name} left`,
+      });
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleScreenShareChanged = useCallback(
+    ({ isLocal, isScreenSharing: sharing, userName }) => {
+      const label = isLocal
+        ? sharing
+          ? "You started sharing your screen"
+          : "You stopped sharing your screen"
+        : sharing
+          ? `${userName} started sharing their screen`
+          : `${userName} stopped sharing their screen`;
+
+      pushSystemEvent(label);
+
+      if (!isLocal) {
+        showToast({
+          type: "info",
+          title: sharing ? `${userName} is presenting` : `${userName} stopped presenting`,
+        });
+      }
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleMediaError = useCallback(
+    (message) => {
+      showToast({
+        type: "warning",
+        title: "Media notice",
+        description: message,
+      });
+    },
+    [showToast],
+  );
 
   const {
     localStream,
@@ -128,104 +426,159 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
     socket,
     isMuted,
     isCameraOff,
+    isScreenSharing,
     isConnected,
     toggleMicrophone,
     toggleCamera,
+    toggleScreenShare,
     leaveMeeting,
-  } = useWebRTC(meetingId);
-
-  /*
-   * =====================================================
-   * MEETING TIMER
-   * =====================================================
-   */
+  } = useWebRTC(meetingId, {
+    initialMuted: initialSettings.isMuted,
+    initialCameraOff: initialSettings.isCameraOff,
+    isHost,
+    onMeetingEnded: handleRemoteMeetingEnded,
+    onMeetingLockChanged: handleLockChanged,
+    onMeetingError: handleSocketMeetingError,
+    onUserJoined: handleUserJoined,
+    onUserLeft: handleUserLeft,
+    onScreenShareChanged: handleScreenShareChanged,
+    onMediaError: handleMediaError,
+  });
 
   const meetingTime = useMeetingTimer();
-
-  /*
-   * =====================================================
-   * PARTICIPANT COUNT
-   * =====================================================
-   */
-
   const participantCount = 1 + Object.keys(remoteUsers || {}).length;
 
-  /*
-   * =====================================================
-   * OPEN LEAVE CONFIRMATION
-   * =====================================================
-   */
+  // Track unread chat count when ChatPanel is closed
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleIncomingMessage = (message) => {
+      if (!message || message.meetingId !== meetingId) return;
+      if (!showChat) {
+        setUnreadChatCount((prev) => prev + 1);
+      }
+    };
+
+    socket.on(SOCKET_EVENTS.RECEIVE_MESSAGE, handleIncomingMessage);
+    return () => {
+      socket.off(SOCKET_EVENTS.RECEIVE_MESSAGE, handleIncomingMessage);
+    };
+  }, [socket, meetingId, showChat]);
+
+  const handleToggleChat = useCallback(() => {
+    setShowChat((previous) => {
+      const next = !previous;
+      if (next) {
+        setUnreadChatCount(0);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleLock = useCallback(async () => {
+    if (!isHost || isUpdatingLock) return;
+
+    try {
+      setIsUpdatingLock(true);
+      const response = await meetingService.toggleMeetingLock(meetingId);
+      setIsLocked(Boolean(response.isLocked));
+      showToast({
+        type: "success",
+        title: response.isLocked ? "Meeting locked" : "Meeting unlocked",
+        description: response.isLocked
+          ? "New participants cannot join while locked."
+          : "Anyone with the meeting ID can now join.",
+      });
+    } catch (error) {
+      showToast({
+        type: "error",
+        title: "Lock update failed",
+        description:
+          error?.response?.data?.message || "Could not change meeting lock.",
+      });
+    } finally {
+      setIsUpdatingLock(false);
+    }
+  }, [isHost, isUpdatingLock, meetingId, showToast]);
 
   const handleLeaveRequest = useCallback(() => {
-    if (isLeaving || meetingEnded) {
-      return;
-    }
-
+    if (isLeaving || isEndingForAll || meetingEndedState) return;
     setShowLeaveConfirmation(true);
-  }, [isLeaving, meetingEnded]);
-
-  /*
-   * =====================================================
-   * CANCEL LEAVE
-   * =====================================================
-   */
+  }, [isLeaving, isEndingForAll, meetingEndedState]);
 
   const handleCancelLeave = useCallback(() => {
-    if (isLeaving) {
-      return;
-    }
-
+    if (isLeaving || isEndingForAll) return;
     setShowLeaveConfirmation(false);
-  }, [isLeaving]);
+  }, [isLeaving, isEndingForAll]);
 
-  /*
-   * =====================================================
-   * CONFIRM LEAVE
-   * =====================================================
-   */
-
-  const handleConfirmLeave = useCallback(() => {
-    if (isLeaving || meetingEnded) {
-      return;
-    }
+  const handleConfirmLeave = useCallback(async () => {
+    if (isLeaving || isEndingForAll || meetingEndedState) return;
 
     setIsLeaving(true);
-
-    /*
-     * Close confirmation immediately.
-     */
     setShowLeaveConfirmation(false);
 
-    /*
-     * Cleanup WebRTC/socket connection.
-     */
+    try {
+      await meetingService.leaveMeeting(meetingId);
+    } catch (error) {
+      console.error("Leave API error:", error);
+    }
+
     try {
       leaveMeeting();
     } catch (error) {
       console.error("Error while leaving meeting:", error);
     }
 
-    /*
-     * Show ended screen instead of immediately
-     * navigating away.
-     */
-    setMeetingEnded(true);
-
+    setMeetingEndedState({
+      byHost: false,
+      title: "You left the meeting",
+      description:
+        "You have left the meeting successfully. Your camera and microphone have been disconnected.",
+    });
     setIsLeaving(false);
-  }, [isLeaving, meetingEnded, leaveMeeting]);
+  }, [isLeaving, isEndingForAll, meetingEndedState, meetingId, leaveMeeting]);
 
-  /*
-   * =====================================================
-   * CLEANUP WHEN COMPONENT UNMOUNTS
-   * =====================================================
-   *
-   * This protects against:
-   *
-   * - Browser back button
-   * - Route navigation
-   * - Component unmount
-   * - Dashboard navigation
-   */
+  const handleEndMeetingForAll = useCallback(async () => {
+    if (!isHost || isLeaving || isEndingForAll || meetingEndedState) return;
+
+    setIsEndingForAll(true);
+    setShowLeaveConfirmation(false);
+
+    try {
+      await meetingService.endMeeting(meetingId);
+    } catch (error) {
+      showToast({
+        type: "error",
+        title: "Failed to end meeting",
+        description:
+          error?.response?.data?.message || "Please try again.",
+      });
+      setIsEndingForAll(false);
+      return;
+    }
+
+    try {
+      leaveMeeting();
+    } catch (error) {
+      console.error("Error cleaning up ended meeting:", error);
+    }
+
+    setMeetingEndedState({
+      byHost: true,
+      title: "Meeting ended for everyone",
+      description:
+        "You ended the meeting. All participants have been disconnected.",
+    });
+    setIsEndingForAll(false);
+  }, [
+    isHost,
+    isLeaving,
+    isEndingForAll,
+    meetingEndedState,
+    meetingId,
+    leaveMeeting,
+    showToast,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -235,59 +588,28 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
         console.error("Meeting cleanup error:", error);
       }
     };
-
-    // Intentionally run cleanup only when MeetingRoom unmounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  /*
-   * =====================================================
-   * RETURN TO DASHBOARD
-   * =====================================================
-   */
 
   const handleReturnDashboard = useCallback(() => {
     navigate("/dashboard");
   }, [navigate]);
 
-  /*
-   * =====================================================
-   * REJOIN
-   * =====================================================
-   */
-
   const handleRejoin = useCallback(() => {
-    /*
-     * Reloading returns the user to the pre-join
-     * screen and creates a fresh WebRTC session.
-     */
     window.location.reload();
   }, []);
 
-  /*
-   * =====================================================
-   * MEETING ENDED SCREEN
-   * =====================================================
-   */
-
-  if (meetingEnded) {
+  if (meetingEndedState) {
     return (
-      <MeetingEndedScreen
+      <MeetingEnded
         meetingId={meetingId}
-        onRejoin={handleRejoin}
-        onReturnDashboard={handleReturnDashboard}
+        title={meetingEndedState.title}
+        description={meetingEndedState.description}
+        onRejoin={meetingEndedState.byHost ? null : handleRejoin}
+        onReturnHome={handleReturnDashboard}
       />
     );
   }
-
-  /*
-   * =====================================================
-   * CONNECTING SCREEN
-   * =====================================================
-   *
-   * After the user clicks Join, useWebRTC starts
-   * establishing the socket/WebRTC connection.
-   */
 
   if (!isConnected) {
     return (
@@ -296,45 +618,32 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
 
         {showLeaveConfirmation && (
           <LeaveConfirmationModal
+            isHost={isHost}
             onCancel={handleCancelLeave}
-            onConfirm={handleConfirmLeave}
+            onConfirmLeave={handleConfirmLeave}
+            onEndForAll={handleEndMeetingForAll}
             isLeaving={isLeaving}
+            isEndingForAll={isEndingForAll}
           />
         )}
       </>
     );
   }
 
-  /*
-   * =====================================================
-   * CONNECTED MEETING
-   * =====================================================
-   */
-
   return (
-    <div
-      className="
-        min-h-screen
-        overflow-x-hidden
-        bg-slate-950
-        text-white
-      "
-    >
-      {/* =================================================
-          HEADER
-      ================================================= */}
-
+    <div className="min-h-screen overflow-x-hidden bg-slate-950 text-white">
       <MeetingHeader
         meetingId={meetingId}
+        meetingTitle={meetingInfo?.title}
         participantCount={participantCount}
         isConnected={isConnected}
+        isHost={isHost}
+        isLocked={isLocked}
+        isUpdatingLock={isUpdatingLock}
         meetingTime={meetingTime}
         onParticipants={() => setShowParticipants((previous) => !previous)}
+        onToggleLock={handleToggleLock}
       />
-
-      {/* =================================================
-          PARTICIPANTS
-      ================================================= */}
 
       {showParticipants && (
         <ParticipantPanel
@@ -343,13 +652,11 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
           remoteStreams={remoteStreams}
           isMuted={isMuted}
           isCameraOff={isCameraOff}
+          isScreenSharing={isScreenSharing}
+          isHost={isHost}
           onClose={() => setShowParticipants(false)}
         />
       )}
-
-      {/* =================================================
-          VIDEO GRID
-      ================================================= */}
 
       <VideoGrid
         currentUser={currentUser}
@@ -358,21 +665,23 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
         remoteUsers={remoteUsers}
         isMuted={isMuted}
         isCameraOff={isCameraOff}
+        isScreenSharing={isScreenSharing}
+        isHost={isHost}
         meetingId={meetingId}
       />
-
-      {/* =================================================
-          CONTROLS
-      ================================================= */}
 
       <MeetingControls
         isMuted={isMuted}
         isCameraOff={isCameraOff}
+        isScreenSharing={isScreenSharing}
+        isHost={isHost}
+        unreadChatCount={unreadChatCount}
         onToggleMic={toggleMicrophone}
         onToggleCamera={toggleCamera}
+        onToggleScreenShare={toggleScreenShare}
         onLeave={handleLeaveRequest}
         onParticipants={() => setShowParticipants((previous) => !previous)}
-        onChat={() => setShowChat((previous) => !previous)}
+        onChat={handleToggleChat}
       />
 
       {showChat && (
@@ -380,19 +689,19 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
           meetingId={meetingId}
           currentUser={meetingUser || currentUser}
           socket={socket}
+          systemEvents={systemEvents}
           onClose={() => setShowChat(false)}
         />
       )}
 
-      {/* =================================================
-          LEAVE CONFIRMATION
-      ================================================= */}
-
       {showLeaveConfirmation && (
         <LeaveConfirmationModal
+          isHost={isHost}
           onCancel={handleCancelLeave}
-          onConfirm={handleConfirmLeave}
+          onConfirmLeave={handleConfirmLeave}
+          onEndForAll={handleEndMeetingForAll}
           isLeaving={isLeaving}
+          isEndingForAll={isEndingForAll}
         />
       )}
     </div>
@@ -407,150 +716,42 @@ const MeetingRoom = ({ meetingId, currentUser, navigate }) => {
 
 const ConnectingScreen = ({ meetingId, onLeave }) => {
   return (
-    <div
-      className="
-        fixed
-        inset-0
-        z-[100]
-        flex
-        items-center
-        justify-center
-        bg-slate-950
-        px-4
-      "
-    >
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950 px-4">
       <div className="w-full max-w-md text-center">
-        {/* CONNECTION ICON */}
-
-        <div
-          className="
-            mx-auto
-            flex
-            h-20
-            w-20
-            items-center
-            justify-center
-            rounded-2xl
-            border
-            border-indigo-500/20
-            bg-indigo-500/10
-            shadow-xl
-            shadow-indigo-950/20
-          "
-        >
+        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-2xl border border-indigo-500/20 bg-indigo-500/10 shadow-xl shadow-indigo-950/20">
           <div className="relative">
             <Wifi size={32} className="text-indigo-400" />
-
             <Loader2
               size={16}
-              className="
-                absolute
-                -right-3
-                -top-3
-                animate-spin
-                text-indigo-300
-              "
+              className="absolute -right-3 -top-3 animate-spin text-indigo-300"
             />
           </div>
         </div>
 
-        {/* TITLE */}
-
-        <h1
-          className="
-            mt-6
-            text-xl
-            font-semibold
-            tracking-tight
-            text-white
-            sm:text-2xl
-          "
-        >
+        <h1 className="mt-6 text-xl font-semibold tracking-tight text-white sm:text-2xl">
           Connecting to meeting
         </h1>
 
-        {/* DESCRIPTION */}
-
-        <p
-          className="
-            mx-auto
-            mt-3
-            max-w-sm
-            text-sm
-            leading-6
-            text-slate-400
-          "
-        >
+        <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-slate-400">
           Setting up your connection. This should only take a moment.
         </p>
 
-        {/* LOADING */}
-
-        <div
-          className="
-            mt-6
-            flex
-            items-center
-            justify-center
-            gap-2
-            text-xs
-            text-slate-500
-          "
-        >
+        <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 size={14} className="animate-spin" />
-
           <span>Connecting...</span>
         </div>
 
-        {/* MEETING ID */}
-
-        <div
-          className="
-            mx-auto
-            mt-6
-            w-fit
-            rounded-lg
-            border
-            border-slate-800
-            bg-slate-900
-            px-4
-            py-2
-          "
-        >
-          <span className="text-[10px] uppercase tracking-wider text-slate-600">
+        <div className="mx-auto mt-6 w-fit rounded-lg border border-slate-800 bg-slate-900 px-4 py-2">
+          <span className="text-[10px] uppercase tracking-wider text-slate-500">
             Meeting ID
           </span>
-
-          <p className="mt-0.5 font-mono text-xs text-slate-400">{meetingId}</p>
+          <p className="mt-0.5 font-mono text-xs text-slate-300">{meetingId}</p>
         </div>
-
-        {/* LEAVE */}
 
         <button
           type="button"
           onClick={onLeave}
-          className="
-            mt-8
-            inline-flex
-            h-10
-            items-center
-            justify-center
-            gap-2
-            rounded-xl
-            border
-            border-slate-700
-            bg-slate-900
-            px-5
-            text-sm
-            font-medium
-            text-slate-300
-            transition-colors
-            hover:bg-slate-800
-            hover:text-white
-            focus:outline-none
-            focus:ring-2
-            focus:ring-indigo-500/40
-          "
+          className="mt-8 inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
         >
           <PhoneOff size={15} />
           Leave
@@ -562,363 +763,102 @@ const ConnectingScreen = ({ meetingId, onLeave }) => {
 
 /*
  * =====================================================
- * LEAVE CONFIRMATION MODAL
+ * LEAVE / END CONFIRMATION MODAL
  * =====================================================
  */
 
-const LeaveConfirmationModal = ({ onCancel, onConfirm, isLeaving }) => {
+const LeaveConfirmationModal = ({
+  isHost,
+  onCancel,
+  onConfirmLeave,
+  onEndForAll,
+  isLeaving,
+  isEndingForAll,
+}) => {
+  const busy = isLeaving || isEndingForAll;
+
   return (
     <div
-      className="
-        fixed
-        inset-0
-        z-[200]
-        flex
-        items-center
-        justify-center
-        bg-black/75
-        p-4
-        backdrop-blur-sm
-      "
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-meeting-title"
     >
-      <div
-        className="
-          w-full
-          max-w-sm
-          overflow-hidden
-          rounded-2xl
-          border
-          border-slate-800
-          bg-slate-900
-          shadow-2xl
-          shadow-black/50
-        "
-      >
-        {/* =================================================
-            MODAL CONTENT
-        ================================================= */}
-
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/50">
         <div className="p-6">
-          {/* ICON */}
-
-          <div
-            className="
-              flex
-              h-12
-              w-12
-              items-center
-              justify-center
-              rounded-xl
-              border
-              border-red-500/20
-              bg-red-500/10
-              text-red-400
-            "
-          >
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-400">
             <AlertTriangle size={22} />
           </div>
 
-          {/* TITLE */}
-
           <h2
             id="leave-meeting-title"
-            className="
-              mt-5
-              text-lg
-              font-semibold
-              text-white
-            "
+            className="mt-5 text-lg font-semibold text-white"
           >
-            Leave meeting?
+            {isHost ? "Leave or end meeting?" : "Leave meeting?"}
           </h2>
 
-          {/* DESCRIPTION */}
-
-          <p
-            className="
-              mt-2
-              text-sm
-              leading-6
-              text-slate-400
-            "
-          >
-            Are you sure you want to leave this meeting? Your camera, microphone
-            and connection will be disconnected.
+          <p className="mt-2 text-sm leading-6 text-slate-400">
+            {isHost
+              ? "You can leave just for yourself, or end this meeting for every participant."
+              : "Are you sure you want to leave this meeting? Your camera, microphone and connection will be disconnected."}
           </p>
 
-          {/* ACTIONS */}
+          <div className="mt-6 flex flex-col gap-2.5">
+            {isHost && (
+              <button
+                type="button"
+                onClick={onEndForAll}
+                disabled={busy}
+                className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isEndingForAll ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    Ending meeting...
+                  </>
+                ) : (
+                  <>
+                    <Power size={16} />
+                    End meeting for everyone
+                  </>
+                )}
+              </button>
+            )}
 
-          <div className="mt-6 flex gap-3">
-            {/* CANCEL */}
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={onCancel}
+                disabled={busy}
+                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-4 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Cancel
+              </button>
 
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={isLeaving}
-              className="
-                flex
-                h-11
-                flex-1
-                items-center
-                justify-center
-                rounded-xl
-                border
-                border-slate-700
-                bg-slate-800
-                px-4
-                text-sm
-                font-medium
-                text-slate-200
-                transition-colors
-                hover:bg-slate-700
-                disabled:cursor-not-allowed
-                disabled:opacity-50
-              "
-            >
-              Cancel
-            </button>
-
-            {/* CONFIRM */}
-
-            <button
-              type="button"
-              onClick={onConfirm}
-              disabled={isLeaving}
-              className="
-                flex
-                h-11
-                flex-1
-                items-center
-                justify-center
-                gap-2
-                rounded-xl
-                bg-red-600
-                px-4
-                text-sm
-                font-semibold
-                text-white
-                transition-colors
-                hover:bg-red-700
-                disabled:cursor-not-allowed
-                disabled:opacity-50
-              "
-            >
-              {isLeaving ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  Leaving...
-                </>
-              ) : (
-                <>
-                  <PhoneOff size={16} />
-                  Leave
-                </>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={onConfirmLeave}
+                disabled={busy}
+                className={`flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  isHost
+                    ? "border border-slate-700 bg-slate-800 hover:bg-slate-700"
+                    : "bg-red-600 hover:bg-red-700"
+                }`}
+              >
+                {isLeaving ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    Leaving...
+                  </>
+                ) : (
+                  <>
+                    <PhoneOff size={16} />
+                    Leave
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/*
- * =====================================================
- * MEETING ENDED SCREEN
- * =====================================================
- */
-
-const MeetingEndedScreen = ({ meetingId, onRejoin, onReturnDashboard }) => {
-  return (
-    <div
-      className="
-        flex
-        min-h-screen
-        items-center
-        justify-center
-        bg-slate-950
-        px-4
-        py-10
-        text-white
-      "
-    >
-      <div className="w-full max-w-md text-center">
-        {/* =================================================
-            SUCCESS ICON
-        ================================================= */}
-
-        <div
-          className="
-            mx-auto
-            flex
-            h-20
-            w-20
-            items-center
-            justify-center
-            rounded-full
-            border
-            border-emerald-400/20
-            bg-emerald-500/10
-            shadow-xl
-            shadow-emerald-950/20
-          "
-        >
-          <CheckCircle2 size={42} className="text-emerald-400" />
-        </div>
-
-        {/* =================================================
-            TITLE
-        ================================================= */}
-
-        <h1
-          className="
-            mt-6
-            text-2xl
-            font-semibold
-            tracking-tight
-            text-white
-            sm:text-3xl
-          "
-        >
-          Meeting ended
-        </h1>
-
-        {/* =================================================
-            DESCRIPTION
-        ================================================= */}
-
-        <p
-          className="
-            mx-auto
-            mt-3
-            max-w-sm
-            text-sm
-            leading-6
-            text-slate-400
-          "
-        >
-          You have left the meeting successfully. Your camera and microphone
-          have been disconnected.
-        </p>
-
-        {/* =================================================
-            MEETING ID
-        ================================================= */}
-
-        <div
-          className="
-            mx-auto
-            mt-6
-            max-w-xs
-            rounded-xl
-            border
-            border-slate-800
-            bg-slate-900/70
-            px-4
-            py-3
-          "
-        >
-          <p
-            className="
-              text-[10px]
-              font-semibold
-              uppercase
-              tracking-wider
-              text-slate-600
-            "
-          >
-            Meeting ID
-          </p>
-
-          <p
-            className="
-              mt-1
-              truncate
-              font-mono
-              text-sm
-              text-slate-300
-            "
-          >
-            {meetingId}
-          </p>
-        </div>
-
-        {/* =================================================
-            ACTIONS
-        ================================================= */}
-
-        <div
-          className="
-            mt-8
-            flex
-            flex-col
-            gap-3
-            sm:flex-row
-            sm:justify-center
-          "
-        >
-          {/* REJOIN */}
-
-          <button
-            type="button"
-            onClick={onRejoin}
-            className="
-              inline-flex
-              h-11
-              items-center
-              justify-center
-              gap-2
-              rounded-xl
-              border
-              border-slate-700
-              bg-slate-900
-              px-5
-              text-sm
-              font-medium
-              text-slate-200
-              transition-all
-              hover:bg-slate-800
-              focus:outline-none
-              focus:ring-2
-              focus:ring-indigo-500/40
-            "
-          >
-            <RotateCcw size={16} />
-            Rejoin
-          </button>
-
-          {/* DASHBOARD */}
-
-          <button
-            type="button"
-            onClick={onReturnDashboard}
-            className="
-              inline-flex
-              h-11
-              items-center
-              justify-center
-              gap-2
-              rounded-xl
-              bg-indigo-600
-              px-5
-              text-sm
-              font-semibold
-              text-white
-              shadow-lg
-              shadow-indigo-950/30
-              transition-all
-              hover:bg-indigo-700
-              focus:outline-none
-              focus:ring-2
-              focus:ring-indigo-500/40
-            "
-          >
-            <Home size={16} />
-            Back to Dashboard
-          </button>
         </div>
       </div>
     </div>

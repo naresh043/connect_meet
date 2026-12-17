@@ -3,14 +3,33 @@ const crypto = require("crypto");
 const Meeting = require("../models/Meeting");
 const Participant = require("../models/Participant");
 const Message = require("../models/Message");
+const SOCKET_EVENTS = require("../sockets/socketEvents");
+
 /*
 =====================================================
-GENERATE UNIQUE MEETING ID
+HELPERS
 =====================================================
 */
 
 const generateMeetingId = () => {
   return crypto.randomBytes(4).toString("hex").toUpperCase();
+};
+
+const computeDurationSeconds = (startedAt, endedAt, status) => {
+  if (!startedAt) return 0;
+
+  const startMs = new Date(startedAt).getTime();
+  const endMs = endedAt
+    ? new Date(endedAt).getTime()
+    : status === "active"
+      ? Date.now()
+      : startMs;
+
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return 0;
+  }
+
+  return Math.floor((endMs - startMs) / 1000);
 };
 
 /*
@@ -23,7 +42,7 @@ PRIVATE
 
 const createMeeting = async (req, res) => {
   try {
-    const { title } = req.body;
+    const { title, scheduledFor, description } = req.body;
 
     // Validate title
     if (!title || !title.trim()) {
@@ -32,6 +51,20 @@ const createMeeting = async (req, res) => {
         message: "Meeting title is required",
       });
     }
+
+    let parsedScheduledFor = null;
+    if (scheduledFor) {
+      const candidateDate = new Date(scheduledFor);
+      if (Number.isNaN(candidateDate.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid scheduled date and time",
+        });
+      }
+      parsedScheduledFor = candidateDate;
+    }
+
+    const isScheduled = Boolean(parsedScheduledFor);
 
     // Generate meeting ID
     let meetingId;
@@ -49,9 +82,11 @@ const createMeeting = async (req, res) => {
     const meeting = await Meeting.create({
       meetingId,
       title: title.trim(),
+      description: typeof description === "string" ? description.trim().slice(0, 300) : "",
       host: req.user.userId,
-      status: "active",
-      startedAt: new Date(),
+      status: isScheduled ? "scheduled" : "active",
+      scheduledFor: parsedScheduledFor,
+      startedAt: isScheduled ? null : new Date(),
     });
 
     // Add host as participant
@@ -59,20 +94,29 @@ const createMeeting = async (req, res) => {
       meeting: meeting._id,
       user: req.user.userId,
       role: "host",
-      joinedAt: new Date(),
+      joinedAt: isScheduled ? null : new Date(),
     });
 
     return res.status(201).json({
       success: true,
-      message: "Meeting created successfully",
+      message: isScheduled
+        ? "Meeting scheduled successfully"
+        : "Meeting created successfully",
       meeting: {
         id: meeting._id,
+        _id: meeting._id,
         meetingId: meeting.meetingId,
         title: meeting.title,
+        description: meeting.description,
         host: meeting.host,
         status: meeting.status,
+        isLocked: meeting.isLocked,
+        scheduledFor: meeting.scheduledFor,
         startedAt: meeting.startedAt,
         createdAt: meeting.createdAt,
+        myRole: "host",
+        participantCount: 1,
+        durationSeconds: 0,
       },
     });
   } catch (error) {
@@ -87,7 +131,7 @@ const createMeeting = async (req, res) => {
 
 /*
 =====================================================
-GET ALL USER MEETINGS
+GET ALL USER MEETINGS (HOSTED + PARTICIPATED)
 GET /api/meetings
 PRIVATE
 =====================================================
@@ -95,16 +139,64 @@ PRIVATE
 
 const getMyMeetings = async (req, res) => {
   try {
+    const userId = req.user.userId;
+
+    const myParticipantRecords = await Participant.find({
+      user: userId,
+    }).lean();
+
+    const participantByMeeting = new Map();
+    const participatedMeetingIds = [];
+
+    myParticipantRecords.forEach((record) => {
+      const key = record.meeting.toString();
+      participantByMeeting.set(key, record);
+      participatedMeetingIds.push(record.meeting);
+    });
+
     const meetings = await Meeting.find({
-      host: req.user.userId,
+      $or: [{ host: userId }, { _id: { $in: participatedMeetingIds } }],
     })
       .populate("host", "name email")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const meetingIds = meetings.map((m) => m._id);
+
+    const participantCounts = await Participant.aggregate([
+      { $match: { meeting: { $in: meetingIds } } },
+      { $group: { _id: "$meeting", count: { $sum: 1 } } },
+    ]);
+
+    const countMap = new Map(
+      participantCounts.map((item) => [item._id.toString(), item.count]),
+    );
+
+    const enrichedMeetings = meetings.map((meeting) => {
+      const key = meeting._id.toString();
+      const myRecord = participantByMeeting.get(key);
+      const isHost =
+        meeting.host?._id?.toString() === userId.toString() ||
+        meeting.host?.toString() === userId.toString();
+
+      return {
+        ...meeting,
+        myRole: isHost ? "host" : myRecord?.role || "participant",
+        myJoinedAt: myRecord?.joinedAt || null,
+        myLeftAt: myRecord?.leftAt || null,
+        participantCount: countMap.get(key) || (isHost ? 1 : 0),
+        durationSeconds: computeDurationSeconds(
+          meeting.startedAt,
+          meeting.endedAt,
+          meeting.status,
+        ),
+      };
+    });
 
     return res.status(200).json({
       success: true,
-      count: meetings.length,
-      meetings,
+      count: enrichedMeetings.length,
+      meetings: enrichedMeetings,
     });
   } catch (error) {
     console.error("Get Meetings Error:", error);
@@ -129,8 +221,10 @@ const getMeeting = async (req, res) => {
     const { meetingId } = req.params;
 
     const meeting = await Meeting.findOne({
-      meetingId,
-    }).populate("host", "name email");
+      meetingId: meetingId.trim().toUpperCase(),
+    })
+      .populate("host", "name email")
+      .lean();
 
     if (!meeting) {
       return res.status(404).json({
@@ -139,9 +233,25 @@ const getMeeting = async (req, res) => {
       });
     }
 
+    const participantCount = await Participant.countDocuments({
+      meeting: meeting._id,
+    });
+
+    const isHost =
+      meeting.host?._id?.toString() === req.user.userId.toString();
+
     return res.status(200).json({
       success: true,
-      meeting,
+      meeting: {
+        ...meeting,
+        isHost,
+        participantCount,
+        durationSeconds: computeDurationSeconds(
+          meeting.startedAt,
+          meeting.endedAt,
+          meeting.status,
+        ),
+      },
     });
   } catch (error) {
     console.error("Get Meeting Error:", error);
@@ -164,33 +274,57 @@ PRIVATE
 const joinMeeting = async (req, res) => {
   try {
     const { meetingId } = req.params;
+    const normalizedId = meetingId.trim().toUpperCase();
 
     const meeting = await Meeting.findOne({
-      meetingId,
-    });
+      meetingId: normalizedId,
+    }).populate("host", "name email");
 
     // Meeting doesn't exist
     if (!meeting) {
       return res.status(404).json({
         success: false,
+        code: "NOT_FOUND",
         message: "Meeting not found",
       });
     }
+
+    const isHost =
+      meeting.host?._id?.toString() === req.user.userId.toString() ||
+      meeting.host?.toString() === req.user.userId.toString();
 
     // Meeting already ended
     if (meeting.status === "ended") {
       return res.status(400).json({
         success: false,
+        code: "ENDED",
         message: "This meeting has already ended",
       });
     }
 
-    // Meeting is locked
-    if (meeting.isLocked) {
+    // Meeting is locked (host is still allowed to enter)
+    if (meeting.isLocked && !isHost) {
       return res.status(403).json({
         success: false,
-        message: "This meeting is locked",
+        code: "LOCKED",
+        message: "This meeting is locked by the host",
       });
+    }
+
+    // Scheduled meeting: host activates it; non-host must wait
+    if (meeting.status === "scheduled") {
+      if (!isHost) {
+        return res.status(403).json({
+          success: false,
+          code: "SCHEDULED",
+          scheduledFor: meeting.scheduledFor,
+          message: "This meeting is scheduled and has not been started by the host yet",
+        });
+      }
+
+      meeting.status = "active";
+      meeting.startedAt = meeting.startedAt || new Date();
+      await meeting.save();
     }
 
     // Check if user already joined
@@ -200,8 +334,8 @@ const joinMeeting = async (req, res) => {
     });
 
     if (participant) {
-      // If participant previously left, update joined time
-      participant.joinedAt = new Date();
+      participant.role = isHost ? "host" : participant.role;
+      participant.joinedAt = participant.joinedAt || new Date();
       participant.leftAt = null;
 
       await participant.save();
@@ -209,7 +343,7 @@ const joinMeeting = async (req, res) => {
       participant = await Participant.create({
         meeting: meeting._id,
         user: req.user.userId,
-        role: "participant",
+        role: isHost ? "host" : "participant",
         joinedAt: new Date(),
       });
     }
@@ -219,9 +353,16 @@ const joinMeeting = async (req, res) => {
       message: "Joined meeting successfully",
       meeting: {
         id: meeting._id,
+        _id: meeting._id,
         meetingId: meeting.meetingId,
         title: meeting.title,
+        description: meeting.description,
         status: meeting.status,
+        isLocked: meeting.isLocked,
+        host: meeting.host,
+        isHost,
+        scheduledFor: meeting.scheduledFor,
+        startedAt: meeting.startedAt,
       },
       participant: {
         id: participant._id,
@@ -253,7 +394,7 @@ const leaveMeeting = async (req, res) => {
     const { meetingId } = req.params;
 
     const meeting = await Meeting.findOne({
-      meetingId,
+      meetingId: meetingId.trim().toUpperCase(),
     });
 
     if (!meeting) {
@@ -306,7 +447,7 @@ const endMeeting = async (req, res) => {
     const { meetingId } = req.params;
 
     const meeting = await Meeting.findOne({
-      meetingId,
+      meetingId: meetingId.trim().toUpperCase(),
     });
 
     if (!meeting) {
@@ -335,6 +476,7 @@ const endMeeting = async (req, res) => {
     const endedAt = new Date();
 
     meeting.status = "ended";
+    meeting.startedAt = meeting.startedAt || endedAt;
     meeting.endedAt = endedAt;
 
     await meeting.save();
@@ -353,6 +495,15 @@ const endMeeting = async (req, res) => {
         },
       },
     );
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to(meeting.meetingId).emit(SOCKET_EVENTS.MEETING_ENDED, {
+        meetingId: meeting.meetingId,
+        endedAt: meeting.endedAt,
+        endedBy: req.user.userId,
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -386,7 +537,7 @@ const getParticipants = async (req, res) => {
     const { meetingId } = req.params;
 
     const meeting = await Meeting.findOne({
-      meetingId,
+      meetingId: meetingId.trim().toUpperCase(),
     });
 
     if (!meeting) {
@@ -430,7 +581,7 @@ const toggleMeetingLock = async (req, res) => {
     const { meetingId } = req.params;
 
     const meeting = await Meeting.findOne({
-      meetingId,
+      meetingId: meetingId.trim().toUpperCase(),
     });
 
     if (!meeting) {
@@ -448,9 +599,24 @@ const toggleMeetingLock = async (req, res) => {
       });
     }
 
+    if (meeting.status === "ended") {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot change lock state of an ended meeting",
+      });
+    }
+
     meeting.isLocked = !meeting.isLocked;
 
     await meeting.save();
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to(meeting.meetingId).emit(SOCKET_EVENTS.MEETING_LOCK_CHANGED, {
+        meetingId: meeting.meetingId,
+        isLocked: meeting.isLocked,
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -465,6 +631,112 @@ const toggleMeetingLock = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update meeting lock",
+    });
+  }
+};
+
+/*
+=====================================================
+GET MEETING ANALYTICS & ATTENDANCE
+GET /api/meetings/:meetingId/analytics
+PRIVATE - HOST OR PARTICIPANT
+=====================================================
+*/
+
+const getMeetingAnalytics = async (req, res) => {
+  try {
+    const { meetingId } = req.params;
+    const userId = req.user.userId;
+
+    const meeting = await Meeting.findOne({
+      meetingId: meetingId.trim().toUpperCase(),
+    })
+      .populate("host", "name email")
+      .lean();
+
+    if (!meeting) {
+      return res.status(404).json({
+        success: false,
+        message: "Meeting not found",
+      });
+    }
+
+    const isHost =
+      meeting.host?._id?.toString() === userId.toString() ||
+      meeting.host?.toString() === userId.toString();
+
+    const participants = await Participant.find({
+      meeting: meeting._id,
+    })
+      .populate("user", "name email")
+      .sort({ joinedAt: 1, createdAt: 1 })
+      .lean();
+
+    const isParticipant = participants.some(
+      (p) => p.user?._id?.toString() === userId.toString(),
+    );
+
+    if (!isHost && !isParticipant) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view analytics for this meeting",
+      });
+    }
+
+    const attendance = participants.map((p) => {
+      const joinedAt = p.joinedAt || p.createdAt;
+      const leftAt = p.leftAt || meeting.endedAt || null;
+      const durationSeconds = computeDurationSeconds(
+        joinedAt,
+        leftAt,
+        meeting.status,
+      );
+
+      return {
+        id: p._id,
+        userId: p.user?._id || null,
+        name: p.user?.name || "Participant",
+        email: p.user?.email || "",
+        role: p.role,
+        joinedAt: p.joinedAt,
+        leftAt: p.leftAt,
+        isActive: Boolean(p.joinedAt && !p.leftAt && meeting.status === "active"),
+        durationSeconds,
+      };
+    });
+
+    const activeParticipants = attendance.filter((a) => a.isActive).length;
+    const messageCount = await Message.countDocuments({ meeting: meeting._id });
+
+    return res.status(200).json({
+      success: true,
+      analytics: {
+        meetingId: meeting.meetingId,
+        title: meeting.title,
+        description: meeting.description || "",
+        status: meeting.status,
+        isLocked: meeting.isLocked,
+        host: meeting.host,
+        scheduledFor: meeting.scheduledFor,
+        startedAt: meeting.startedAt,
+        endedAt: meeting.endedAt,
+        durationSeconds: computeDurationSeconds(
+          meeting.startedAt,
+          meeting.endedAt,
+          meeting.status,
+        ),
+        totalParticipants: attendance.length,
+        activeParticipants,
+        messageCount,
+        attendance,
+      },
+    });
+  } catch (error) {
+    console.error("Get Meeting Analytics Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to get meeting analytics",
     });
   }
 };
@@ -522,4 +794,5 @@ module.exports = {
   endMeeting,
   getParticipants,
   toggleMeetingLock,
+  getMeetingAnalytics,
 };

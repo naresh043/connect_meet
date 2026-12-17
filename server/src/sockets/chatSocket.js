@@ -35,7 +35,7 @@ const chatSocket = (io, socket) => {
         return;
       }
 
-      const roomId = meetingId.trim();
+      const roomId = meetingId.trim().toUpperCase();
 
       /**
        * =====================================================

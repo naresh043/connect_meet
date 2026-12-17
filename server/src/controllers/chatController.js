@@ -41,7 +41,7 @@ const getChatMessages = async (req, res, next) => {
       });
     }
 
-    const roomId = meetingId.trim();
+    const roomId = meetingId.trim().toUpperCase();
 
     /**
      * =====================================================
