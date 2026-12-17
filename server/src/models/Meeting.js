@@ -19,6 +19,14 @@ const meetingSchema = new mongoose.Schema(
       maxlength: 100,
     },
 
+    // Optional meeting description / agenda
+    description: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: "",
+    },
+
     // User who created the meeting
     host: {
       type: mongoose.Schema.Types.ObjectId,
@@ -30,9 +38,15 @@ const meetingSchema = new mongoose.Schema(
     // Meeting lifecycle status
     status: {
       type: String,
-      enum: ["active", "ended"],
+      enum: ["scheduled", "active", "ended"],
       default: "active",
       index: true,
+    },
+
+    // Optional scheduled start time
+    scheduledFor: {
+      type: Date,
+      default: null,
     },
 
     // Prevent new users from joining

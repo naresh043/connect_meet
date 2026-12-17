@@ -1,4 +1,6 @@
 const SOCKET_EVENTS = require("./socketEvents");
+const Meeting = require("../models/Meeting");
+const Participant = require("../models/Participant");
 
 /*
  * =====================================================
@@ -38,7 +40,7 @@ const removeSocketFromIndexes = (socketId) => {
   const participant = connectedUsers.get(socketId);
 
   if (!participant) {
-    return;
+    return null;
   }
 
   const userId = getUserId(participant.user);
@@ -52,6 +54,23 @@ const removeSocketFromIndexes = (socketId) => {
   }
 
   connectedUsers.delete(socketId);
+  return participant;
+};
+
+const markParticipantLeft = async (meetingId, userId) => {
+  try {
+    if (!meetingId || !userId) return;
+
+    const meeting = await Meeting.findOne({ meetingId }).select("_id");
+    if (!meeting) return;
+
+    await Participant.updateOne(
+      { meeting: meeting._id, user: userId, leftAt: null },
+      { $set: { leftAt: new Date() } },
+    );
+  } catch (error) {
+    console.error("❌ Failed to update participant leftAt:", error.message);
+  }
 };
 
 const meetingSocket = (io, socket) => {
@@ -63,57 +82,27 @@ const meetingSocket = (io, socket) => {
    * =====================================================
    */
 
-  socket.on(SOCKET_EVENTS.JOIN_ROOM, ({ meetingId, user } = {}) => {
+  socket.on(SOCKET_EVENTS.JOIN_ROOM, async ({ meetingId, user } = {}) => {
     try {
       if (typeof meetingId !== "string" || !meetingId.trim()) {
         console.warn("⚠️ JOIN_ROOM missing meetingId");
         return;
       }
 
-      const roomId = meetingId.trim();
+      const roomId = meetingId.trim().toUpperCase();
+      const authUser = socket.data.authUser;
+      const userId = getUserId(authUser);
 
-      /**
-       * =================================================
-       * NORMALIZE USER
-       * =================================================
-       */
+      if (!authUser || !userId) {
+        console.warn(`⚠️ JOIN_ROOM rejected: missing verified authUser (${socket.id})`);
 
-      const normalizedUser = {
-        ...(user || {}),
-
-        name:
-          typeof user?.name === "string" && user.name.trim()
-            ? user.name.trim()
-            : "Participant",
-
-        isMuted: user?.isMuted ?? false,
-
-        isCameraOff: user?.isCameraOff ?? false,
-      };
-
-      const userId = getUserId(normalizedUser);
-
-      /**
-       * =================================================
-       * USER ID IS REQUIRED
-       * =================================================
-       */
-
-      if (!userId) {
-        console.warn(`⚠️ JOIN_ROOM rejected: missing user ID (${socket.id})`);
-
-        socket.emit("meeting-error", {
-          message: "User identity is required to join the meeting.",
+        socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+          code: "UNAUTHORIZED",
+          message: "Authentication is required to join the meeting.",
         });
 
         return;
       }
-
-      /**
-       * =================================================
-       * HANDLE ALREADY JOINED SOCKET
-       * =================================================
-       */
 
       if (currentMeetingId) {
         console.warn(
@@ -123,6 +112,81 @@ const meetingSocket = (io, socket) => {
         return;
       }
 
+      const meeting = await Meeting.findOne({ meetingId: roomId }).select(
+        "_id meetingId status isLocked host",
+      );
+
+      if (!meeting) {
+        socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+          code: "NOT_FOUND",
+          message: "Meeting not found.",
+        });
+        return;
+      }
+
+      if (meeting.status === "ended") {
+        socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+          code: "ENDED",
+          message: "This meeting has already ended.",
+        });
+        return;
+      }
+
+      const isHost = meeting.host && meeting.host.toString() === userId.toString();
+
+      if (meeting.isLocked && !isHost) {
+        socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+          code: "LOCKED",
+          message: "This meeting is locked by the host.",
+        });
+        return;
+      }
+
+      if (meeting.status === "scheduled" && !isHost) {
+        socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+          code: "SCHEDULED",
+          message: "This meeting has not started yet.",
+        });
+        return;
+      }
+
+      if (meeting.status === "scheduled" && isHost) {
+        meeting.status = "active";
+        meeting.startedAt = meeting.startedAt || new Date();
+        await meeting.save();
+      }
+
+      // Ensure participant record exists & is marked active
+      await Participant.findOneAndUpdate(
+        { meeting: meeting._id, user: userId },
+        {
+          $set: {
+            role: isHost ? "host" : "participant",
+            leftAt: null,
+          },
+          $setOnInsert: {
+            joinedAt: new Date(),
+          },
+        },
+        { upsert: true, new: true },
+      );
+
+      /**
+       * =================================================
+       * NORMALIZE USER (SERVER-VERIFIED IDENTITY)
+       * =================================================
+       */
+
+      const normalizedUser = {
+        id: authUser.id,
+        name: authUser.name || "Participant",
+        email: authUser.email || "",
+        isHost: Boolean(isHost),
+        isMuted: Boolean(user?.isMuted),
+        isCameraOff: Boolean(user?.isCameraOff),
+        isScreenSharing: Boolean(user?.isScreenSharing),
+      };
+
       /**
        * =================================================
        * CHECK DUPLICATE USER
@@ -130,7 +194,6 @@ const meetingSocket = (io, socket) => {
        */
 
       const userMeetingKey = getUserMeetingKey(roomId, userId);
-
       const existingSocketId = userMeetingSockets.get(userMeetingKey);
 
       if (existingSocketId && existingSocketId !== socket.id) {
@@ -140,32 +203,18 @@ const meetingSocket = (io, socket) => {
           `♻️ Replacing duplicate connection | user=${normalizedUser.name} | old=${existingSocketId} | new=${socket.id}`,
         );
 
-        /*
-         * Notify existing participants that the old
-         * connection is leaving.
-         */
-
         if (existingSocket) {
+          existingSocket.data.replaced = true;
+
           existingSocket.to(roomId).emit(SOCKET_EVENTS.USER_LEFT, {
             socketId: existingSocketId,
+            userName: normalizedUser.name,
+            replaced: true,
           });
 
-          /*
-           * Remove old socket from Socket.IO room.
-           */
-
           existingSocket.leave(roomId);
-
-          /*
-           * Disconnect old socket.
-           */
-
           existingSocket.disconnect(true);
         }
-
-        /*
-         * Remove old backend index entry.
-         */
 
         removeSocketFromIndexes(existingSocketId);
       }
@@ -185,7 +234,6 @@ const meetingSocket = (io, socket) => {
        */
 
       socket.join(roomId);
-
       currentMeetingId = roomId;
 
       /**
@@ -208,7 +256,6 @@ const meetingSocket = (io, socket) => {
        */
 
       const room = io.sockets.adapter.rooms.get(roomId);
-
       const existingUsers = [];
 
       if (room) {
@@ -223,11 +270,6 @@ const meetingSocket = (io, socket) => {
             return;
           }
 
-          /*
-           * Extra protection:
-           * Don't return duplicate users.
-           */
-
           const participantUserId = getUserId(participant.user);
 
           if (participantUserId === userId) {
@@ -236,11 +278,12 @@ const meetingSocket = (io, socket) => {
 
           existingUsers.push({
             socketId,
-
             user: participant.user || {
               name: "Participant",
+              isHost: false,
               isMuted: false,
               isCameraOff: false,
+              isScreenSharing: false,
             },
           });
         });
@@ -254,6 +297,7 @@ const meetingSocket = (io, socket) => {
 
       socket.emit(SOCKET_EVENTS.EXISTING_USERS, {
         users: existingUsers,
+        isLocked: Boolean(meeting.isLocked),
       });
 
       /**
@@ -267,21 +311,13 @@ const meetingSocket = (io, socket) => {
         user: normalizedUser,
       });
 
-      /**
-       * =================================================
-       * LOG
-       * =================================================
-       */
-
-      console.log(`👤 ${normalizedUser.name} joined ${roomId}`);
-
-      console.log(`🆔 User ID: ${userId}`);
-
-      console.log(`🔌 Socket ID: ${socket.id}`);
-
-      console.log(`👥 Existing users: ${existingUsers.length}`);
+      console.log(`👤 ${normalizedUser.name} joined ${roomId} (${existingUsers.length} existing)`);
     } catch (error) {
       console.error("❌ JOIN_ROOM error:", error);
+      socket.emit(SOCKET_EVENTS.MEETING_ERROR, {
+        code: "JOIN_FAILED",
+        message: "Unable to join the meeting room.",
+      });
     }
   });
 
@@ -355,11 +391,53 @@ const meetingSocket = (io, socket) => {
 
   /**
    * =====================================================
+   * SCREEN SHARE STARTED / STOPPED
+   * =====================================================
+   */
+
+  const handleScreenShareToggle = (isScreenSharing) => ({ meetingId } = {}) => {
+    try {
+      const roomId = meetingId || currentMeetingId;
+
+      if (!roomId || currentMeetingId !== roomId) {
+        return;
+      }
+
+      const participant = connectedUsers.get(socket.id);
+
+      if (participant) {
+        participant.user = {
+          ...participant.user,
+          isScreenSharing: Boolean(isScreenSharing),
+        };
+
+        connectedUsers.set(socket.id, participant);
+      }
+
+      const eventName = isScreenSharing
+        ? SOCKET_EVENTS.SCREEN_SHARE_STARTED
+        : SOCKET_EVENTS.SCREEN_SHARE_STOPPED;
+
+      socket.to(roomId).emit(eventName, {
+        socketId: socket.id,
+        isScreenSharing: Boolean(isScreenSharing),
+        userName: socket.data?.user?.name || "Participant",
+      });
+    } catch (error) {
+      console.error("❌ Screen share toggle error:", error);
+    }
+  };
+
+  socket.on(SOCKET_EVENTS.SCREEN_SHARE_STARTED, handleScreenShareToggle(true));
+  socket.on(SOCKET_EVENTS.SCREEN_SHARE_STOPPED, handleScreenShareToggle(false));
+
+  /**
+   * =====================================================
    * LEAVE ROOM
    * =====================================================
    */
 
-  socket.on(SOCKET_EVENTS.LEAVE_ROOM, (meetingId) => {
+  socket.on(SOCKET_EVENTS.LEAVE_ROOM, async (meetingId) => {
     try {
       const roomId = meetingId || currentMeetingId;
 
@@ -369,15 +447,21 @@ const meetingSocket = (io, socket) => {
 
       console.log(`👋 ${socket.id} leaving ${roomId}`);
 
+      const participant = removeSocketFromIndexes(socket.id);
+      const userName = participant?.user?.name || socket.data?.user?.name || "Participant";
+      const userId = getUserId(participant?.user || socket.data?.authUser);
+
       socket.to(roomId).emit(SOCKET_EVENTS.USER_LEFT, {
         socketId: socket.id,
+        userName,
       });
 
       socket.leave(roomId);
-
-      removeSocketFromIndexes(socket.id);
-
       currentMeetingId = null;
+
+      if (userId) {
+        await markParticipantLeft(roomId, userId);
+      }
     } catch (error) {
       console.error("❌ LEAVE_ROOM error:", error);
     }
@@ -389,20 +473,28 @@ const meetingSocket = (io, socket) => {
    * =====================================================
    */
 
-  socket.on(SOCKET_EVENTS.DISCONNECT, (reason) => {
+  socket.on(SOCKET_EVENTS.DISCONNECT, async (reason) => {
     console.log(`🔴 Socket disconnected: ${socket.id}`, reason);
 
-    if (currentMeetingId) {
-      socket.to(currentMeetingId).emit(SOCKET_EVENTS.USER_LEFT, {
+    const participant = removeSocketFromIndexes(socket.id);
+    const roomId = currentMeetingId;
+    currentMeetingId = null;
+
+    if (roomId && !socket.data?.replaced) {
+      const userName = participant?.user?.name || socket.data?.user?.name || "Participant";
+      const userId = getUserId(participant?.user || socket.data?.authUser);
+
+      socket.to(roomId).emit(SOCKET_EVENTS.USER_LEFT, {
         socketId: socket.id,
+        userName,
       });
 
-      console.log(`👋 Notified ${currentMeetingId} about ${socket.id}`);
+      if (userId) {
+        await markParticipantLeft(roomId, userId);
+      }
+
+      console.log(`👋 Notified ${roomId} about ${socket.id}`);
     }
-
-    removeSocketFromIndexes(socket.id);
-
-    currentMeetingId = null;
   });
 };
 

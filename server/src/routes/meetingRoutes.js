@@ -13,6 +13,7 @@ const {
   endMeeting,
   getParticipants,
   toggleMeetingLock,
+  getMeetingAnalytics,
 } = require("../controllers/meetingController");
 
 /*
@@ -49,6 +50,9 @@ router.delete("/:meetingId", endMeeting);
 
 // Get participants
 router.get("/:meetingId/participants", getParticipants);
+
+// Get meeting analytics & attendance
+router.get("/:meetingId/analytics", getMeetingAnalytics);
 
 // Lock / unlock meeting
 router.patch("/:meetingId/lock", toggleMeetingLock);

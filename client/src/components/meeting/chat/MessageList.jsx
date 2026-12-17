@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import MessageBubble from "./MessageBubble";
 
@@ -6,6 +6,7 @@ const SCROLL_THRESHOLD = 80;
 
 const MessageList = ({
   messages,
+  systemEvents = [],
   currentUser,
   hasMoreMessages = false,
   isLoadingOlder = false,
@@ -15,7 +16,24 @@ const MessageList = ({
 
   const bottomRef = useRef(null);
 
-  const previousMessageCountRef = useRef(messages.length);
+  const timelineItems = useMemo(() => {
+    const formattedMessages = (messages || []).map((msg) => ({
+      ...msg,
+      itemType: "message",
+    }));
+
+    const formattedEvents = (systemEvents || []).map((evt) => ({
+      ...evt,
+      itemType: "system",
+    }));
+
+    return [...formattedMessages, ...formattedEvents].sort(
+      (a, b) =>
+        new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+    );
+  }, [messages, systemEvents]);
+
+  const previousMessageCountRef = useRef(timelineItems.length);
 
   const shouldPreserveScrollRef = useRef(false);
 
@@ -119,7 +137,7 @@ const MessageList = ({
   useEffect(() => {
     const previousCount = previousMessageCountRef.current;
 
-    const currentCount = messages.length;
+    const currentCount = timelineItems.length;
 
     const messageCountIncreased = currentCount > previousCount;
 
@@ -175,14 +193,14 @@ const MessageList = ({
         });
       }
     }
-  }, [messages, isLoadingOlder]);
+  }, [timelineItems, isLoadingOlder]);
 
   /**
    * =====================================================
    * EMPTY STATE
    * =====================================================
    */
-  if (messages.length === 0) {
+  if (timelineItems.length === 0) {
     return (
       <div
         ref={scrollContainerRef}
@@ -280,13 +298,23 @@ const MessageList = ({
       )}
 
       <div className="space-y-3">
-        {messages.map((message) => {
-          const isOwnMessage = message.senderId?.toString() === currentUserId;
+        {timelineItems.map((item) => {
+          if (item.itemType === "system") {
+            return (
+              <div key={item.id} className="flex justify-center py-0.5">
+                <span className="rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1 text-[11px] text-slate-400">
+                  {item.text}
+                </span>
+              </div>
+            );
+          }
+
+          const isOwnMessage = item.senderId?.toString() === currentUserId;
 
           return (
             <MessageBubble
-              key={message.id}
-              message={message}
+              key={item.id}
+              message={item}
               isOwnMessage={isOwnMessage}
             />
           );

@@ -11,6 +11,8 @@ const MeetingCardSkeleton = () => {
         p-4
         shadow-sm
         sm:p-5
+        dark:border-slate-800
+        dark:bg-slate-900
       "
     >
       <div

@@ -46,9 +46,9 @@ CREATE MEETING
 
 export const createMeeting = createAsyncThunk(
   "meetings/createMeeting",
-  async (title, thunkAPI) => {
+  async (payload, thunkAPI) => {
     try {
-      return await meetingService.createMeeting(title);
+      return await meetingService.createMeeting(payload);
     } catch (error) {
       return thunkAPI.rejectWithValue(
         error.response?.data?.message || "Failed to create meeting",
@@ -109,6 +109,44 @@ export const leaveMeeting = createAsyncThunk(
     } catch (error) {
       return thunkAPI.rejectWithValue(
         error.response?.data?.message || "Failed to leave meeting",
+      );
+    }
+  },
+);
+
+/*
+=====================================================
+END MEETING
+=====================================================
+*/
+
+export const endMeeting = createAsyncThunk(
+  "meetings/endMeeting",
+  async (meetingId, thunkAPI) => {
+    try {
+      return await meetingService.endMeeting(meetingId);
+    } catch (error) {
+      return thunkAPI.rejectWithValue(
+        error.response?.data?.message || "Failed to end meeting",
+      );
+    }
+  },
+);
+
+/*
+=====================================================
+TOGGLE MEETING LOCK
+=====================================================
+*/
+
+export const toggleMeetingLock = createAsyncThunk(
+  "meetings/toggleMeetingLock",
+  async (meetingId, thunkAPI) => {
+    try {
+      return await meetingService.toggleMeetingLock(meetingId);
+    } catch (error) {
+      return thunkAPI.rejectWithValue(
+        error.response?.data?.message || "Failed to update meeting lock",
       );
     }
   },
@@ -247,6 +285,38 @@ const meetingSlice = createSlice({
     builder.addCase(leaveMeeting.fulfilled, (state) => {
       state.currentMeeting = null;
       state.participants = [];
+    });
+
+    /*
+    =================================================
+    END MEETING
+    =================================================
+    */
+
+    builder.addCase(endMeeting.fulfilled, (state, action) => {
+      const endedMeeting = action.payload?.meeting;
+      if (endedMeeting) {
+        state.meetings = state.meetings.map((m) =>
+          m.meetingId === endedMeeting.meetingId
+            ? { ...m, status: "ended", endedAt: endedMeeting.endedAt }
+            : m,
+        );
+      }
+      state.currentMeeting = null;
+      state.participants = [];
+    });
+
+    /*
+    =================================================
+    TOGGLE MEETING LOCK
+    =================================================
+    */
+
+    builder.addCase(toggleMeetingLock.fulfilled, (state, action) => {
+      const { isLocked } = action.payload || {};
+      if (state.currentMeeting && typeof isLocked === "boolean") {
+        state.currentMeeting.isLocked = isLocked;
+      }
     });
   },
 });

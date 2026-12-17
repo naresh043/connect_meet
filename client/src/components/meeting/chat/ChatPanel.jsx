@@ -9,7 +9,13 @@ import httpClient from "../../../services/httpClient";
 
 const CHAT_PAGE_SIZE = 50;
 
-const ChatPanel = ({ meetingId, currentUser, socket, onClose }) => {
+const ChatPanel = ({
+  meetingId,
+  currentUser,
+  socket,
+  systemEvents = [],
+  onClose,
+}) => {
   const [messages, setMessages] = useState([]);
 
   const [chatError, setChatError] = useState("");
@@ -297,6 +303,7 @@ const ChatPanel = ({ meetingId, currentUser, socket, onClose }) => {
 
       <MessageList
         messages={messages}
+        systemEvents={systemEvents}
         currentUser={currentUser}
         hasMoreMessages={hasMoreMessages}
         isLoadingOlder={isLoadingOlder}

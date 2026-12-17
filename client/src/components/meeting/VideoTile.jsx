@@ -1,25 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Mic, MicOff, VideoOff } from "lucide-react";
-
-const VIDEO_CLASS = `
-  h-full
-  w-full
-  bg-slate-950
-  object-cover
-`;
-
-const TILE_CLASS = `
-  group
-  relative
-  aspect-video
-  overflow-hidden
-  rounded-2xl
-  border
-  border-slate-700/80
-  bg-slate-900
-  shadow-lg
-  shadow-black/20
-`;
+import { Crown, Mic, MicOff, MonitorUp, VideoOff } from "lucide-react";
 
 const GRADIENT_CLASS = `
   pointer-events-none
@@ -28,7 +8,7 @@ const GRADIENT_CLASS = `
   bottom-0
   h-24
   bg-gradient-to-t
-  from-black/70
+  from-black/75
   to-transparent
 `;
 
@@ -41,10 +21,11 @@ const LABEL_CLASS = `
   rounded-lg
   border
   border-white/10
-  bg-black/55
+  bg-black/60
   px-3
-  py-2
-  text-sm
+  py-1.5
+  text-xs
+  sm:text-sm
   text-white
   shadow-sm
   backdrop-blur-md
@@ -52,8 +33,10 @@ const LABEL_CLASS = `
 
 const ICON_BUTTON_CLASS = `
   flex
-  h-9
-  w-9
+  h-8
+  w-8
+  sm:h-9
+  sm:w-9
   shrink-0
   items-center
   justify-center
@@ -68,16 +51,13 @@ const VideoTile = ({
   name = "Participant",
   muted = false,
   isLocal = false,
+  isHost = false,
   isCameraOff = false,
   isMuted = false,
+  isScreenSharing = false,
+  isSpotlight = false,
 }) => {
   const videoRef = useRef(null);
-
-  /*
-   * =====================================================
-   * ATTACH STREAM
-   * =====================================================
-   */
 
   useEffect(() => {
     const video = videoRef.current;
@@ -93,20 +73,10 @@ const VideoTile = ({
 
     video.srcObject = stream;
 
-    /*
-     * Some browsers, especially mobile browsers,
-     * may need an explicit play() after assigning srcObject.
-     */
-
     const playVideo = async () => {
       try {
         await video.play();
       } catch (error) {
-        /*
-         * Autoplay restrictions can happen on mobile.
-         * The browser may start playback automatically
-         * once the media becomes available.
-         */
         console.debug("Video autoplay waiting:", error?.message);
       }
     };
@@ -120,12 +90,6 @@ const VideoTile = ({
     };
   }, [stream]);
 
-  /*
-   * =====================================================
-   * CHECK WHETHER A USABLE VIDEO TRACK EXISTS
-   * =====================================================
-   */
-
   const hasUsableVideoTrack = useMemo(() => {
     if (!stream) {
       return false;
@@ -134,36 +98,31 @@ const VideoTile = ({
     const videoTracks = stream.getVideoTracks();
 
     return videoTracks.some(
-      (track) => track.readyState === "live" && track.enabled !== false,
+      (track) =>
+        track.readyState === "live" &&
+        (isScreenSharing || track.enabled !== false),
     );
-  }, [stream]);
+  }, [stream, isScreenSharing]);
 
-  /*
-   * =====================================================
-   * SHOW AVATAR WHEN:
-   *
-   * 1. Camera is explicitly OFF
-   * OR
-   * 2. No usable video stream exists
-   * =====================================================
-   */
-
-  const showAvatar = isCameraOff || !hasUsableVideoTrack;
+  const showAvatar = (!isScreenSharing && isCameraOff) || !hasUsableVideoTrack;
 
   const initial = name?.trim()?.charAt(0)?.toUpperCase() || "P";
 
+  const tileClassName = `
+    group relative overflow-hidden rounded-2xl border bg-slate-900 shadow-lg shadow-black/25
+    ${isScreenSharing ? "border-indigo-500/50 ring-1 ring-indigo-500/30" : "border-slate-800"}
+    ${isSpotlight ? "aspect-video w-full h-full max-h-[72vh]" : "aspect-video"}
+  `;
+
   const videoClassName = `
-    ${VIDEO_CLASS}
-    ${isLocal ? "scale-x-[-1]" : ""}
+    h-full w-full bg-slate-950
+    ${isScreenSharing ? "object-contain" : "object-cover"}
+    ${isLocal && !isScreenSharing ? "scale-x-[-1]" : ""}
     ${showAvatar ? "opacity-0" : "opacity-100"}
   `;
 
   return (
-    <div className={TILE_CLASS}>
-      {/* =================================================
-          VIDEO
-          ================================================= */}
-
+    <div className={tileClassName}>
       <video
         ref={videoRef}
         autoPlay
@@ -173,149 +132,73 @@ const VideoTile = ({
         className={videoClassName}
       />
 
-      {/* =================================================
-          AVATAR FALLBACK
-          ================================================= */}
-
       {showAvatar && (
         <div
-          className="
-            absolute
-            inset-0
-            flex
-            items-center
-            justify-center
-            bg-slate-900
-          "
+          className="absolute inset-0 flex items-center justify-center bg-slate-900"
           aria-label={`${name} video unavailable`}
         >
-          <div
-            className="
-              flex
-              h-20
-              w-20
-              items-center
-              justify-center
-              rounded-full
-              bg-indigo-600
-              text-white
-              shadow-xl
-              shadow-indigo-950/40
-              sm:h-24
-              sm:w-24
-            "
-          >
+          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-950/40 sm:h-24 sm:w-24">
             <span className="text-3xl font-bold sm:text-4xl">{initial}</span>
           </div>
         </div>
       )}
 
-      {/* =================================================
-          GRADIENT
-          ================================================= */}
-
       <div className={GRADIENT_CLASS} />
 
-      {/* =================================================
-          NAME + MICROPHONE
-          ================================================= */}
+      {/* TOP LEFT BADGES */}
+      <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
+        {isLocal && (
+          <div className="flex items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-500/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
+            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+            You
+          </div>
+        )}
 
-      <div
-        className="
-          absolute
-          bottom-3
-          left-3
-          right-3
-          flex
-          items-center
-          justify-between
-          gap-3
-        "
-      >
-        {/* NAME */}
+        {isHost && (
+          <div className="flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-600/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+            <Crown size={11} />
+            Host
+          </div>
+        )}
 
+        {isScreenSharing && (
+          <div className="flex items-center gap-1.5 rounded-full border border-indigo-400/30 bg-slate-950/85 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-300 backdrop-blur-md">
+            <MonitorUp size={11} />
+            Presenting
+          </div>
+        )}
+      </div>
+
+      {/* TOP RIGHT CAMERA OFF */}
+      {isCameraOff && !isScreenSharing && (
+        <div
+          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-red-500/90 text-white shadow-sm sm:h-9 sm:w-9"
+          aria-label="Camera off"
+        >
+          <VideoOff size={15} />
+        </div>
+      )}
+
+      {/* BOTTOM NAME + MIC */}
+      <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-3">
         <div className={LABEL_CLASS}>
           <span className="truncate font-medium">
             {name}
             {isLocal && " (You)"}
+            {isScreenSharing && " · Screen"}
           </span>
         </div>
-
-        {/* MICROPHONE */}
 
         <div
           className={`
             ${ICON_BUTTON_CLASS}
-            ${
-              isMuted
-                ? "bg-red-500/90 text-white"
-                : "bg-black/55 text-slate-200"
-            }
+            ${isMuted ? "bg-red-500/90 text-white" : "bg-black/60 text-slate-200"}
           `}
           aria-label={isMuted ? "Microphone muted" : "Microphone active"}
         >
-          {isMuted ? <MicOff size={16} /> : <Mic size={16} />}
+          {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
         </div>
       </div>
-
-      {/* =================================================
-          CAMERA OFF INDICATOR
-          ================================================= */}
-
-      {isCameraOff && (
-        <div
-          className="
-            absolute
-            right-3
-            top-3
-            flex
-            h-9
-            w-9
-            items-center
-            justify-center
-            rounded-lg
-            border
-            border-white/10
-            bg-red-500/90
-            text-white
-            shadow-sm
-          "
-          aria-label="Camera off"
-        >
-          <VideoOff size={16} />
-        </div>
-      )}
-
-      {/* =================================================
-          LOCAL INDICATOR
-          ================================================= */}
-
-      {isLocal && (
-        <div
-          className="
-            absolute
-            left-3
-            top-3
-            flex
-            items-center
-            gap-1.5
-            rounded-full
-            border
-            border-emerald-400/20
-            bg-emerald-500/90
-            px-2.5
-            py-1
-            text-[10px]
-            font-bold
-            uppercase
-            tracking-wide
-            text-white
-          "
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-white" />
-          You
-        </div>
-      )}
     </div>
   );
 };

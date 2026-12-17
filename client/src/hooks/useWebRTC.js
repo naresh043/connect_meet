@@ -1,10 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 
 import { createSocket } from "../socket/socket";
 import SOCKET_EVENTS from "../socket/socketEvents";
 
-const useWebRTC = (meetingId) => {
+const useWebRTC = (meetingId, options = {}) => {
+  const {
+    initialMuted = false,
+    initialCameraOff = false,
+    isHost = false,
+    onMeetingEnded,
+    onMeetingLockChanged,
+    onMeetingError,
+    onUserJoined,
+    onUserLeft,
+    onScreenShareChanged,
+    onMediaError,
+  } = options;
+
   /*
   =====================================================
   CURRENT USER
@@ -13,11 +26,15 @@ const useWebRTC = (meetingId) => {
 
   const authUser = useSelector((state) => state.auth?.user);
 
-  const currentUser = {
-    id: authUser?._id || authUser?.id || null,
-    name: authUser?.name || "Guest",
-    email: authUser?.email || "",
-  };
+  const currentUser = useMemo(
+    () => ({
+      id: authUser?._id || authUser?.id || null,
+      name: authUser?.name || "Guest",
+      email: authUser?.email || "",
+      isHost,
+    }),
+    [authUser?._id, authUser?.id, authUser?.name, authUser?.email, isHost],
+  );
 
   /*
   =====================================================
@@ -28,9 +45,11 @@ const useWebRTC = (meetingId) => {
   const [localStream, setLocalStream] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState({});
   const [remoteUsers, setRemoteUsers] = useState({});
+  const [socketInstance, setSocketInstance] = useState(null);
 
-  const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOff, setIsCameraOff] = useState(false);
+  const [isMuted, setIsMuted] = useState(Boolean(initialMuted));
+  const [isCameraOff, setIsCameraOff] = useState(Boolean(initialCameraOff));
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
 
   /*
@@ -40,6 +59,8 @@ const useWebRTC = (meetingId) => {
   */
 
   const socketRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const screenStreamRef = useRef(null);
   const localStreamRef = useRef(null);
 
   const peerConnectionsRef = useRef({});
@@ -48,16 +69,45 @@ const useWebRTC = (meetingId) => {
   const meetingStartedRef = useRef(false);
 
   const currentUserRef = useRef(currentUser);
+  const isHostRef = useRef(Boolean(isHost));
+  const isMutedRef = useRef(Boolean(initialMuted));
+  const isCameraOffRef = useRef(Boolean(initialCameraOff));
+  const isScreenSharingRef = useRef(false);
 
-  /*
-  =====================================================
-  UPDATE CURRENT USER REF
-  =====================================================
-  */
+  const callbacksRef = useRef({
+    onMeetingEnded,
+    onMeetingLockChanged,
+    onMeetingError,
+    onUserJoined,
+    onUserLeft,
+    onScreenShareChanged,
+    onMediaError,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onMeetingEnded,
+      onMeetingLockChanged,
+      onMeetingError,
+      onUserJoined,
+      onUserLeft,
+      onScreenShareChanged,
+      onMediaError,
+    };
+  }, [
+    onMeetingEnded,
+    onMeetingLockChanged,
+    onMeetingError,
+    onUserJoined,
+    onUserLeft,
+    onScreenShareChanged,
+    onMediaError,
+  ]);
 
   useEffect(() => {
     currentUserRef.current = currentUser;
-  }, [authUser?._id, authUser?.id, authUser?.name, authUser?.email]);
+    isHostRef.current = Boolean(isHost);
+  }, [currentUser, isHost]);
 
   /*
   =====================================================
@@ -72,12 +122,6 @@ const useWebRTC = (meetingId) => {
       if (!candidates || candidates.length === 0) {
         return;
       }
-
-      console.log(
-        "🧊 Adding pending ICE candidates:",
-        remoteSocketId,
-        candidates.length,
-      );
 
       for (const candidate of candidates) {
         try {
@@ -99,8 +143,6 @@ const useWebRTC = (meetingId) => {
   */
 
   const removePeer = useCallback((socketId) => {
-    console.log("🗑️ Removing peer:", socketId);
-
     const peerConnection = peerConnectionsRef.current[socketId];
 
     if (peerConnection) {
@@ -137,32 +179,22 @@ const useWebRTC = (meetingId) => {
   const createOffer = useCallback(async (remoteSocketId, peerConnection) => {
     try {
       if (peerConnection.signalingState !== "stable") {
-        console.log(
-          "⚠️ Cannot create offer. State:",
-          peerConnection.signalingState,
-        );
-
         return;
       }
 
       const socket = socketRef.current;
 
       if (!socket || !socket.connected) {
-        console.warn("⚠️ Socket not connected. Offer not sent.");
-
         return;
       }
 
       const offer = await peerConnection.createOffer();
-
       await peerConnection.setLocalDescription(offer);
 
       socket.emit(SOCKET_EVENTS.OFFER, {
         targetSocketId: remoteSocketId,
         offer: peerConnection.localDescription,
       });
-
-      console.log("📡 Offer sent to:", remoteSocketId);
     } catch (error) {
       console.error("❌ Create offer error:", error);
     }
@@ -180,8 +212,6 @@ const useWebRTC = (meetingId) => {
         return peerConnectionsRef.current[remoteSocketId];
       }
 
-      console.log("🔗 Creating peer connection:", remoteSocketId);
-
       const peerConnection = new RTCPeerConnection({
         iceServers: [
           {
@@ -192,31 +222,16 @@ const useWebRTC = (meetingId) => {
 
       peerConnectionsRef.current[remoteSocketId] = peerConnection;
 
-      /*
-      =============================================
-      LOCAL TRACKS
-      =============================================
-      */
+      // Add active local audio + video tracks (screen track if currently sharing)
+      const activeStream = localStreamRef.current || cameraStreamRef.current;
 
-      const stream = localStreamRef.current;
-
-      if (stream) {
-        stream.getTracks().forEach((track) => {
-          peerConnection.addTrack(track, stream);
+      if (activeStream) {
+        activeStream.getTracks().forEach((track) => {
+          peerConnection.addTrack(track, activeStream);
         });
-
-        console.log("🎥 Local tracks added:", stream.getTracks().length);
       }
 
-      /*
-      =============================================
-      REMOTE TRACK
-      =============================================
-      */
-
       peerConnection.ontrack = (event) => {
-        console.log("🎥 Remote track received:", remoteSocketId);
-
         const [remoteStream] = event.streams;
 
         if (!remoteStream) {
@@ -228,12 +243,6 @@ const useWebRTC = (meetingId) => {
           [remoteSocketId]: remoteStream,
         }));
       };
-
-      /*
-      =============================================
-      ICE CANDIDATE
-      =============================================
-      */
 
       peerConnection.onicecandidate = (event) => {
         if (!event.candidate) {
@@ -250,26 +259,9 @@ const useWebRTC = (meetingId) => {
           targetSocketId: remoteSocketId,
           candidate: event.candidate,
         });
-
-        console.log("🧊 Sending ICE candidate to:", remoteSocketId);
       };
 
-      /*
-      =============================================
-      CONNECTION STATE
-      =============================================
-      */
-
       peerConnection.onconnectionstatechange = () => {
-        console.log(
-          `🔗 Peer ${remoteSocketId}:`,
-          peerConnection.connectionState,
-        );
-
-        if (peerConnection.connectionState === "connected") {
-          console.log("✅ WebRTC connected:", remoteSocketId);
-        }
-
         if (
           peerConnection.connectionState === "failed" ||
           peerConnection.connectionState === "closed"
@@ -277,25 +269,6 @@ const useWebRTC = (meetingId) => {
           removePeer(remoteSocketId);
         }
       };
-
-      /*
-      =============================================
-      ICE CONNECTION STATE
-      =============================================
-      */
-
-      peerConnection.oniceconnectionstatechange = () => {
-        console.log(
-          `🧊 ICE ${remoteSocketId}:`,
-          peerConnection.iceConnectionState,
-        );
-      };
-
-      /*
-      =============================================
-      CREATE OFFER
-      =============================================
-      */
 
       if (shouldCreateOffer) {
         createOffer(remoteSocketId, peerConnection);
@@ -308,22 +281,22 @@ const useWebRTC = (meetingId) => {
 
   /*
   =====================================================
-  HANDLE OFFER
+  HANDLE OFFER / ANSWER / ICE
   =====================================================
   */
 
   const handleOffer = useCallback(
     async ({ senderSocketId, senderUser, offer }) => {
       try {
-        console.log("📡 Offer received from:", senderSocketId);
-
         if (senderUser) {
           setRemoteUsers((previous) => ({
             ...previous,
             [senderSocketId]: {
               ...senderUser,
-              isMuted: senderUser.isMuted ?? false,
-              isCameraOff: senderUser.isCameraOff ?? false,
+              isHost: Boolean(senderUser.isHost),
+              isMuted: Boolean(senderUser.isMuted),
+              isCameraOff: Boolean(senderUser.isCameraOff),
+              isScreenSharing: Boolean(senderUser.isScreenSharing),
             },
           }));
         }
@@ -335,11 +308,6 @@ const useWebRTC = (meetingId) => {
         }
 
         if (peerConnection.signalingState !== "stable") {
-          console.warn(
-            "⚠️ Ignoring offer. Current state:",
-            peerConnection.signalingState,
-          );
-
           return;
         }
 
@@ -350,7 +318,6 @@ const useWebRTC = (meetingId) => {
         await addPendingCandidates(senderSocketId, peerConnection);
 
         const answer = await peerConnection.createAnswer();
-
         await peerConnection.setLocalDescription(answer);
 
         if (socketRef.current?.connected) {
@@ -358,8 +325,6 @@ const useWebRTC = (meetingId) => {
             targetSocketId: senderSocketId,
             answer: peerConnection.localDescription,
           });
-
-          console.log("📡 Answer sent to:", senderSocketId);
         }
       } catch (error) {
         console.error("❌ Handle offer error:", error);
@@ -368,42 +333,25 @@ const useWebRTC = (meetingId) => {
     [addPendingCandidates, createPeerConnection],
   );
 
-  /*
-  =====================================================
-  HANDLE ANSWER
-  =====================================================
-  */
-
   const handleAnswer = useCallback(
     async ({ senderSocketId, senderUser, answer }) => {
       try {
-        console.log("📡 Answer received from:", senderSocketId);
-
         if (senderUser) {
           setRemoteUsers((previous) => ({
             ...previous,
             [senderSocketId]: {
               ...senderUser,
-              isMuted: senderUser.isMuted ?? false,
-              isCameraOff: senderUser.isCameraOff ?? false,
+              isHost: Boolean(senderUser.isHost),
+              isMuted: Boolean(senderUser.isMuted),
+              isCameraOff: Boolean(senderUser.isCameraOff),
+              isScreenSharing: Boolean(senderUser.isScreenSharing),
             },
           }));
         }
 
         const peerConnection = peerConnectionsRef.current[senderSocketId];
 
-        if (!peerConnection) {
-          console.warn("⚠️ Peer connection not found:", senderSocketId);
-
-          return;
-        }
-
-        if (peerConnection.signalingState !== "have-local-offer") {
-          console.warn(
-            "⚠️ Ignoring answer. Current state:",
-            peerConnection.signalingState,
-          );
-
+        if (!peerConnection || peerConnection.signalingState !== "have-local-offer") {
           return;
         }
 
@@ -412,20 +360,12 @@ const useWebRTC = (meetingId) => {
         );
 
         await addPendingCandidates(senderSocketId, peerConnection);
-
-        console.log("✅ Remote answer applied:", senderSocketId);
       } catch (error) {
         console.error("❌ Handle answer error:", error);
       }
     },
     [addPendingCandidates],
   );
-
-  /*
-  =====================================================
-  HANDLE ICE CANDIDATE
-  =====================================================
-  */
 
   const handleIceCandidate = useCallback(
     async ({ senderSocketId, candidate }) => {
@@ -436,36 +376,16 @@ const useWebRTC = (meetingId) => {
 
         const peerConnection = peerConnectionsRef.current[senderSocketId];
 
-        if (!peerConnection) {
+        if (!peerConnection || !peerConnection.remoteDescription) {
           if (!pendingCandidatesRef.current[senderSocketId]) {
             pendingCandidatesRef.current[senderSocketId] = [];
           }
 
           pendingCandidatesRef.current[senderSocketId].push(candidate);
-
-          console.log("🧊 ICE candidate waiting for peer:", senderSocketId);
-
-          return;
-        }
-
-        if (!peerConnection.remoteDescription) {
-          if (!pendingCandidatesRef.current[senderSocketId]) {
-            pendingCandidatesRef.current[senderSocketId] = [];
-          }
-
-          pendingCandidatesRef.current[senderSocketId].push(candidate);
-
-          console.log(
-            "🧊 ICE candidate waiting for remote description:",
-            senderSocketId,
-          );
-
           return;
         }
 
         await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-
-        console.log("✅ ICE candidate added:", senderSocketId);
       } catch (error) {
         console.error("❌ ICE error:", error);
       }
@@ -475,29 +395,152 @@ const useWebRTC = (meetingId) => {
 
   /*
   =====================================================
-  HANDLER REFS
+  REPLACE VIDEO TRACK ACROSS PEERS
   =====================================================
   */
 
-  const handleOfferRef = useRef(handleOffer);
-  const handleAnswerRef = useRef(handleAnswer);
-  const handleIceCandidateRef = useRef(handleIceCandidate);
-  const createPeerConnectionRef = useRef(createPeerConnection);
-  const removePeerRef = useRef(removePeer);
+  const replaceVideoTrackOnPeers = useCallback(async (newTrack) => {
+    const peerConnections = Object.values(peerConnectionsRef.current);
 
-  useEffect(() => {
-    handleOfferRef.current = handleOffer;
-    handleAnswerRef.current = handleAnswer;
-    handleIceCandidateRef.current = handleIceCandidate;
-    createPeerConnectionRef.current = createPeerConnection;
-    removePeerRef.current = removePeer;
-  }, [
-    handleOffer,
-    handleAnswer,
-    handleIceCandidate,
-    createPeerConnection,
-    removePeer,
-  ]);
+    await Promise.all(
+      peerConnections.map(async (pc) => {
+        const videoSender = pc
+          .getSenders()
+          .find((sender) => sender.track?.kind === "video");
+
+        if (videoSender) {
+          try {
+            await videoSender.replaceTrack(newTrack);
+          } catch (error) {
+            console.error("❌ replaceTrack error:", error);
+          }
+        }
+      }),
+    );
+  }, []);
+
+  /*
+  =====================================================
+  STOP SCREEN SHARE
+  =====================================================
+  */
+
+  const stopScreenShare = useCallback(async () => {
+    if (!isScreenSharingRef.current && !screenStreamRef.current) {
+      return;
+    }
+
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+      screenStreamRef.current = null;
+    }
+
+    const cameraStream = cameraStreamRef.current;
+    const cameraTrack = cameraStream?.getVideoTracks()?.[0] || null;
+
+    if (cameraTrack) {
+      cameraTrack.enabled = !isCameraOffRef.current;
+      await replaceVideoTrackOnPeers(cameraTrack);
+    }
+
+    localStreamRef.current = cameraStream;
+    setLocalStream(cameraStream);
+
+    isScreenSharingRef.current = false;
+    setIsScreenSharing(false);
+
+    const socket = socketRef.current;
+    if (socket && socket.connected && meetingId) {
+      socket.emit(SOCKET_EVENTS.SCREEN_SHARE_STOPPED, { meetingId });
+    }
+
+    callbacksRef.current.onScreenShareChanged?.({
+      isLocal: true,
+      isScreenSharing: false,
+      userName: currentUserRef.current?.name || "You",
+    });
+  }, [meetingId, replaceVideoTrackOnPeers]);
+
+  /*
+  =====================================================
+  START SCREEN SHARE
+  =====================================================
+  */
+
+  const startScreenShare = useCallback(async () => {
+    if (isScreenSharingRef.current) {
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      callbacksRef.current.onMediaError?.(
+        "Screen sharing is not supported in this browser.",
+      );
+      return;
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          cursor: "always",
+        },
+        audio: false,
+      });
+
+      const screenTrack = displayStream.getVideoTracks()?.[0];
+
+      if (!screenTrack) {
+        displayStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      screenStreamRef.current = displayStream;
+
+      await replaceVideoTrackOnPeers(screenTrack);
+
+      const audioTracks = cameraStreamRef.current?.getAudioTracks() || [];
+      const combinedStream = new MediaStream([screenTrack, ...audioTracks]);
+
+      localStreamRef.current = combinedStream;
+      setLocalStream(combinedStream);
+
+      isScreenSharingRef.current = true;
+      setIsScreenSharing(true);
+
+      screenTrack.onended = () => {
+        stopScreenShare();
+      };
+
+      const socket = socketRef.current;
+      if (socket && socket.connected && meetingId) {
+        socket.emit(SOCKET_EVENTS.SCREEN_SHARE_STARTED, { meetingId });
+      }
+
+      callbacksRef.current.onScreenShareChanged?.({
+        isLocal: true,
+        isScreenSharing: true,
+        userName: currentUserRef.current?.name || "You",
+      });
+    } catch (error) {
+      if (error?.name === "NotAllowedError" || error?.name === "AbortError") {
+        callbacksRef.current.onMediaError?.("Screen share cancelled.");
+      } else {
+        console.error("❌ Screen share error:", error);
+        callbacksRef.current.onMediaError?.("Unable to start screen sharing.");
+      }
+    }
+  }, [meetingId, replaceVideoTrackOnPeers, stopScreenShare]);
+
+  const toggleScreenShare = useCallback(() => {
+    if (isScreenSharingRef.current) {
+      stopScreenShare();
+    } else {
+      startScreenShare();
+    }
+  }, [startScreenShare, stopScreenShare]);
 
   /*
   =====================================================
@@ -506,71 +549,34 @@ const useWebRTC = (meetingId) => {
   */
 
   const toggleMicrophone = useCallback(() => {
-    const stream = localStreamRef.current;
+    const stream = cameraStreamRef.current || localStreamRef.current;
     const socket = socketRef.current;
 
     if (!stream) {
-      console.warn("⚠️ Local stream not available");
       return;
     }
 
     const audioTracks = stream.getAudioTracks();
-
     if (audioTracks.length === 0) {
-      console.warn("⚠️ No microphone track found");
       return;
     }
 
-    /*
-  =====================================================
-  CURRENT MICROPHONE STATE
-  =====================================================
-  */
-
     const currentlyEnabled = audioTracks[0].enabled;
-
-    /*
-  If microphone is currently ON:
-      true → MUTE
-
-  If microphone is currently OFF:
-      false → UNMUTE
-  */
-
     const nextMuted = currentlyEnabled;
-
-    /*
-  =====================================================
-  CHANGE MICROPHONE
-  =====================================================
-  */
 
     audioTracks.forEach((track) => {
       track.enabled = !nextMuted;
     });
 
-    /*
-  =====================================================
-  UPDATE LOCAL STATE
-  =====================================================
-  */
-
+    isMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
 
-    /*
-  =====================================================
-  SEND STATUS TO REMOTE USERS
-  =====================================================
-  */
-
     if (socket && socket.connected && meetingId) {
-      socket.emit("mic-toggle", {
+      socket.emit(SOCKET_EVENTS.MIC_TOGGLE, {
         meetingId,
         isMuted: nextMuted,
       });
     }
-
-    console.log("🎤 Local mic status:", nextMuted ? "MUTED" : "UNMUTED");
   }, [meetingId]);
 
   /*
@@ -580,475 +586,59 @@ const useWebRTC = (meetingId) => {
   */
 
   const toggleCamera = useCallback(() => {
-    const stream = localStreamRef.current;
+    const stream = cameraStreamRef.current || localStreamRef.current;
     const socket = socketRef.current;
 
     if (!stream) {
-      console.warn("⚠️ Local stream not available");
       return;
     }
 
     const videoTracks = stream.getVideoTracks();
-
     if (videoTracks.length === 0) {
-      console.warn("⚠️ No camera track found");
       return;
     }
 
-    /*
-  =====================================================
-  CURRENT CAMERA STATE
-  =====================================================
-  */
-
     const currentlyEnabled = videoTracks[0].enabled;
-
-    /*
-  If camera is currently ON:
-      true → CAMERA OFF
-
-  If camera is currently OFF:
-      false → CAMERA ON
-  */
-
     const nextCameraOff = currentlyEnabled;
-
-    /*
-  =====================================================
-  CHANGE CAMERA
-  =====================================================
-  */
 
     videoTracks.forEach((track) => {
       track.enabled = !nextCameraOff;
     });
 
-    /*
-  =====================================================
-  UPDATE LOCAL STATE
-  =====================================================
-  */
-
+    isCameraOffRef.current = nextCameraOff;
     setIsCameraOff(nextCameraOff);
 
-    /*
-  =====================================================
-  SEND STATUS TO REMOTE USERS
-  =====================================================
-  */
-
     if (socket && socket.connected && meetingId) {
-      socket.emit("camera-toggle", {
+      socket.emit(SOCKET_EVENTS.CAMERA_TOGGLE, {
         meetingId,
         isCameraOff: nextCameraOff,
       });
     }
-
-    console.log("📹 Local camera status:", nextCameraOff ? "OFF" : "ON");
   }, [meetingId]);
 
   /*
   =====================================================
-  LEAVE MEETING
+  CLEANUP / LEAVE MEETING
   =====================================================
   */
 
-  const leaveMeeting = useCallback(() => {
-    console.log("🚪 Leaving meeting:", meetingId);
-
-    const socket = socketRef.current;
-
-    if (socket) {
-      try {
-        if (socket.connected) {
-          socket.emit(SOCKET_EVENTS.LEAVE_ROOM, meetingId);
-        }
-      } catch (error) {
-        console.error("Leave room error:", error);
-      }
-
-      socket.removeAllListeners();
-      socket.disconnect();
-
-      socketRef.current = null;
-    }
-
-    Object.values(peerConnectionsRef.current).forEach((peerConnection) => {
-      try {
-        peerConnection.close();
-      } catch (error) {
-        console.error("Peer cleanup error:", error);
-      }
-    });
-
-    peerConnectionsRef.current = {};
-    pendingCandidatesRef.current = {};
-
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => {
-        track.stop();
-      });
-
-      localStreamRef.current = null;
-    }
-
-    setLocalStream(null);
-    setRemoteStreams({});
-    setRemoteUsers({});
-    setIsConnected(false);
-
-    meetingStartedRef.current = false;
-  }, [meetingId]);
-
-  /*
-  =====================================================
-  START MEETING
-  =====================================================
-  */
-
-  useEffect(() => {
-    if (!meetingId) {
-      return;
-    }
-
-    if (meetingStartedRef.current) {
-      console.log("⚠️ Meeting already started:", meetingId);
-
-      return;
-    }
-
-    meetingStartedRef.current = true;
-
-    let isMounted = true;
-    let socket = null;
-    let stream = null;
-
-    const startMeeting = async () => {
-      try {
-        /*
-        ===========================================
-        CAMERA + MICROPHONE
-        ===========================================
-        */
-
-        console.log("🎥 Requesting camera and microphone...");
-
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: true,
-        });
-
-        if (!isMounted) {
-          stream.getTracks().forEach((track) => track.stop());
-
-          return;
-        }
-
-        localStreamRef.current = stream;
-
-        setLocalStream(stream);
-
-        console.log("✅ Camera and microphone ready");
-
-        /*
-        ===========================================
-        CREATE SOCKET
-        ===========================================
-        */
-
-        socket = createSocket();
-
-        socketRef.current = socket;
-
-        console.log("🔌 Socket created for meeting:", meetingId);
-
-        /*
-        ===========================================
-        CONNECT
-        ===========================================
-        */
-
-        socket.on("connect", () => {
-          if (!isMounted) {
-            return;
-          }
-
-          if (socketRef.current !== socket) {
-            return;
-          }
-
-          console.log("🔌 Socket connected:", socket.id);
-
-          setIsConnected(true);
-
-          /*
-          JOIN ROOM
-          */
-
-          socket.emit(SOCKET_EVENTS.JOIN_ROOM, {
-            meetingId,
-            user: {
-              ...currentUserRef.current,
-              isMuted: false,
-              isCameraOff: false,
-            },
-          });
-
-          console.log("🚪 Joined meeting:", meetingId);
-        });
-
-        /*
-        ===========================================
-        EXISTING USERS
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.EXISTING_USERS, ({ users }) => {
-          if (!isMounted) {
-            return;
-          }
-
-          console.log("👥 Existing users:", users);
-
-          if (!Array.isArray(users)) {
-            return;
-          }
-
-          users.forEach((participant) => {
-            const remoteSocketId = participant.socketId;
-
-            const remoteUser = participant.user;
-
-            if (!remoteSocketId || remoteSocketId === socket.id) {
-              return;
-            }
-
-            setRemoteUsers((previous) => ({
-              ...previous,
-
-              [remoteSocketId]: {
-                ...(remoteUser || {
-                  name: "Participant",
-                }),
-
-                isMuted: remoteUser?.isMuted ?? false,
-
-                isCameraOff: remoteUser?.isCameraOff ?? false,
-              },
-            }));
-
-            createPeerConnectionRef.current(remoteSocketId, true);
-          });
-        });
-
-        /*
-        ===========================================
-        USER JOINED
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.USER_JOINED, ({ socketId, user }) => {
-          if (!isMounted) {
-            return;
-          }
-
-          if (!socketId || socketId === socket.id) {
-            return;
-          }
-
-          console.log("👤 User joined:", socketId, user);
-
-          setRemoteUsers((previous) => ({
-            ...previous,
-
-            [socketId]: {
-              ...(user || {
-                name: "Participant",
-              }),
-
-              isMuted: user?.isMuted ?? false,
-
-              isCameraOff: user?.isCameraOff ?? false,
-            },
-          }));
-
-          createPeerConnectionRef.current(socketId, false);
-        });
-
-        /*
-        ===========================================
-        REMOTE CAMERA STATUS
-        ===========================================
-        */
-
-        socket.on("camera-toggle", ({ socketId, isCameraOff }) => {
-          if (!isMounted) {
-            return;
-          }
-
-          console.log("📹 Remote camera status:", socketId, isCameraOff);
-
-          setRemoteUsers((previous) => {
-            if (!previous[socketId]) {
-              return previous;
-            }
-
-            return {
-              ...previous,
-
-              [socketId]: {
-                ...previous[socketId],
-                isCameraOff: Boolean(isCameraOff),
-              },
-            };
-          });
-        });
-
-        /*
-        ===========================================
-        REMOTE MIC STATUS
-        ===========================================
-        */
-
-        socket.on("mic-toggle", ({ socketId, isMuted }) => {
-          if (!isMounted) {
-            return;
-          }
-
-          console.log("🎤 Remote mic status:", socketId, isMuted);
-
-          setRemoteUsers((previous) => {
-            if (!previous[socketId]) {
-              return previous;
-            }
-
-            return {
-              ...previous,
-
-              [socketId]: {
-                ...previous[socketId],
-                isMuted: Boolean(isMuted),
-              },
-            };
-          });
-        });
-
-        /*
-        ===========================================
-        OFFER
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.OFFER, (data) => {
-          handleOfferRef.current(data);
-        });
-
-        /*
-        ===========================================
-        ANSWER
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.ANSWER, (data) => {
-          handleAnswerRef.current(data);
-        });
-
-        /*
-        ===========================================
-        ICE
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.ICE_CANDIDATE, (data) => {
-          handleIceCandidateRef.current(data);
-        });
-
-        /*
-        ===========================================
-        USER LEFT
-        ===========================================
-        */
-
-        socket.on(SOCKET_EVENTS.USER_LEFT, ({ socketId }) => {
-          if (!socketId) {
-            return;
-          }
-
-          console.log("👋 User left:", socketId);
-
-          removePeerRef.current(socketId);
-        });
-
-        /*
-        ===========================================
-        DISCONNECT
-        ===========================================
-        */
-
-        socket.on("disconnect", (reason) => {
-          console.log("❌ Socket disconnected:", reason);
-
-          if (socketRef.current === socket) {
-            setIsConnected(false);
-          }
-        });
-
-        /*
-        ===========================================
-        CONNECTION ERROR
-        ===========================================
-        */
-
-        socket.on("connect_error", (error) => {
-          console.error("❌ Socket connection error:", error.message);
-        });
-
-        /*
-        ===========================================
-        CONNECT
-        ===========================================
-        */
-
-        socket.connect();
-      } catch (error) {
-        console.error("❌ Camera/Microphone error:", error);
-
-        meetingStartedRef.current = false;
-
-        if (stream) {
-          stream.getTracks().forEach((track) => track.stop());
-        }
-      }
-    };
-
-    startMeeting();
-
-    /*
-    =================================================
-    CLEANUP
-    =================================================
-    */
-
-    return () => {
-      isMounted = false;
-
-      console.log("🧹 Cleaning up WebRTC:", meetingId);
-
-      const currentSocket = socketRef.current;
-
-      if (currentSocket && currentSocket === socket) {
+  const cleanupMediaAndConnections = useCallback(
+    (emitLeave = true) => {
+      const socket = socketRef.current;
+
+      if (socket) {
         try {
-          if (currentSocket.connected) {
-            currentSocket.emit(SOCKET_EVENTS.LEAVE_ROOM, meetingId);
+          if (emitLeave && socket.connected) {
+            socket.emit(SOCKET_EVENTS.LEAVE_ROOM, meetingId);
           }
         } catch (error) {
-          console.error("Cleanup leave error:", error);
+          console.error("Leave room error:", error);
         }
 
-        currentSocket.removeAllListeners();
-        currentSocket.disconnect();
-
+        socket.removeAllListeners();
+        socket.disconnect();
         socketRef.current = null;
+        setSocketInstance(null);
       }
 
       Object.values(peerConnectionsRef.current).forEach((peerConnection) => {
@@ -1062,28 +652,342 @@ const useWebRTC = (meetingId) => {
       peerConnectionsRef.current = {};
       pendingCandidatesRef.current = {};
 
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((track) => {
+          track.onended = null;
+          track.stop();
+        });
+        screenStreamRef.current = null;
+      }
+
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((track) => {
+          track.stop();
+        });
+        cameraStreamRef.current = null;
+      }
+
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
           track.stop();
         });
-
         localStreamRef.current = null;
       }
 
+      isScreenSharingRef.current = false;
+      setIsScreenSharing(false);
       setLocalStream(null);
       setRemoteStreams({});
       setRemoteUsers({});
       setIsConnected(false);
 
       meetingStartedRef.current = false;
-    };
-  }, [meetingId]);
+    },
+    [meetingId],
+  );
+
+  const leaveMeeting = useCallback(() => {
+    cleanupMediaAndConnections(true);
+  }, [cleanupMediaAndConnections]);
 
   /*
   =====================================================
-  RETURN
+  HANDLER REFS
   =====================================================
   */
+
+  const handleOfferRef = useRef(handleOffer);
+  const handleAnswerRef = useRef(handleAnswer);
+  const handleIceCandidateRef = useRef(handleIceCandidate);
+  const createPeerConnectionRef = useRef(createPeerConnection);
+  const removePeerRef = useRef(removePeer);
+  const cleanupRef = useRef(cleanupMediaAndConnections);
+
+  useEffect(() => {
+    handleOfferRef.current = handleOffer;
+    handleAnswerRef.current = handleAnswer;
+    handleIceCandidateRef.current = handleIceCandidate;
+    createPeerConnectionRef.current = createPeerConnection;
+    removePeerRef.current = removePeer;
+    cleanupRef.current = cleanupMediaAndConnections;
+  }, [
+    handleOffer,
+    handleAnswer,
+    handleIceCandidate,
+    createPeerConnection,
+    removePeer,
+    cleanupMediaAndConnections,
+  ]);
+
+  /*
+  =====================================================
+  START MEETING
+  =====================================================
+  */
+
+  useEffect(() => {
+    if (!meetingId) {
+      return;
+    }
+
+    if (meetingStartedRef.current) {
+      return;
+    }
+
+    meetingStartedRef.current = true;
+
+    let isMounted = true;
+    let socket = null;
+    let stream = null;
+
+    const startMeeting = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true,
+        });
+
+        if (!isMounted) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        // Apply pre-join audio/video settings
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = !isMutedRef.current;
+        });
+
+        stream.getVideoTracks().forEach((track) => {
+          track.enabled = !isCameraOffRef.current;
+        });
+
+        cameraStreamRef.current = stream;
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        socket = createSocket();
+        socketRef.current = socket;
+        setSocketInstance(socket);
+
+        socket.on("connect", () => {
+          if (!isMounted || socketRef.current !== socket) {
+            return;
+          }
+
+          setIsConnected(true);
+
+          socket.emit(SOCKET_EVENTS.JOIN_ROOM, {
+            meetingId,
+            user: {
+              ...currentUserRef.current,
+              isHost: isHostRef.current,
+              isMuted: isMutedRef.current,
+              isCameraOff: isCameraOffRef.current,
+              isScreenSharing: isScreenSharingRef.current,
+            },
+          });
+        });
+
+        socket.on(SOCKET_EVENTS.EXISTING_USERS, ({ users, isLocked }) => {
+          if (!isMounted) return;
+
+          if (typeof isLocked === "boolean") {
+            callbacksRef.current.onMeetingLockChanged?.(isLocked, true);
+          }
+
+          if (!Array.isArray(users)) return;
+
+          users.forEach((participant) => {
+            const remoteSocketId = participant.socketId;
+            const remoteUser = participant.user;
+
+            if (!remoteSocketId || remoteSocketId === socket.id) {
+              return;
+            }
+
+            setRemoteUsers((previous) => ({
+              ...previous,
+              [remoteSocketId]: {
+                ...(remoteUser || { name: "Participant" }),
+                isHost: Boolean(remoteUser?.isHost),
+                isMuted: Boolean(remoteUser?.isMuted),
+                isCameraOff: Boolean(remoteUser?.isCameraOff),
+                isScreenSharing: Boolean(remoteUser?.isScreenSharing),
+              },
+            }));
+
+            createPeerConnectionRef.current(remoteSocketId, true);
+          });
+        });
+
+        socket.on(SOCKET_EVENTS.USER_JOINED, ({ socketId, user }) => {
+          if (!isMounted || !socketId || socketId === socket.id) {
+            return;
+          }
+
+          setRemoteUsers((previous) => ({
+            ...previous,
+            [socketId]: {
+              ...(user || { name: "Participant" }),
+              isHost: Boolean(user?.isHost),
+              isMuted: Boolean(user?.isMuted),
+              isCameraOff: Boolean(user?.isCameraOff),
+              isScreenSharing: Boolean(user?.isScreenSharing),
+            },
+          }));
+
+          createPeerConnectionRef.current(socketId, false);
+          callbacksRef.current.onUserJoined?.(user?.name || "Participant");
+        });
+
+        socket.on(SOCKET_EVENTS.CAMERA_TOGGLE, ({ socketId, isCameraOff: remoteCamOff }) => {
+          if (!isMounted) return;
+
+          setRemoteUsers((previous) => {
+            if (!previous[socketId]) return previous;
+            return {
+              ...previous,
+              [socketId]: {
+                ...previous[socketId],
+                isCameraOff: Boolean(remoteCamOff),
+              },
+            };
+          });
+        });
+
+        socket.on(SOCKET_EVENTS.MIC_TOGGLE, ({ socketId, isMuted: remoteMuted }) => {
+          if (!isMounted) return;
+
+          setRemoteUsers((previous) => {
+            if (!previous[socketId]) return previous;
+            return {
+              ...previous,
+              [socketId]: {
+                ...previous[socketId],
+                isMuted: Boolean(remoteMuted),
+              },
+            };
+          });
+        });
+
+        socket.on(
+          SOCKET_EVENTS.SCREEN_SHARE_STARTED,
+          ({ socketId, userName }) => {
+            if (!isMounted || !socketId) return;
+
+            setRemoteUsers((previous) => {
+              if (!previous[socketId]) return previous;
+              return {
+                ...previous,
+                [socketId]: {
+                  ...previous[socketId],
+                  isScreenSharing: true,
+                },
+              };
+            });
+
+            callbacksRef.current.onScreenShareChanged?.({
+              isLocal: false,
+              isScreenSharing: true,
+              userName: userName || "Participant",
+            });
+          },
+        );
+
+        socket.on(
+          SOCKET_EVENTS.SCREEN_SHARE_STOPPED,
+          ({ socketId, userName }) => {
+            if (!isMounted || !socketId) return;
+
+            setRemoteUsers((previous) => {
+              if (!previous[socketId]) return previous;
+              return {
+                ...previous,
+                [socketId]: {
+                  ...previous[socketId],
+                  isScreenSharing: false,
+                },
+              };
+            });
+
+            callbacksRef.current.onScreenShareChanged?.({
+              isLocal: false,
+              isScreenSharing: false,
+              userName: userName || "Participant",
+            });
+          },
+        );
+
+        socket.on(SOCKET_EVENTS.OFFER, (data) => {
+          handleOfferRef.current(data);
+        });
+
+        socket.on(SOCKET_EVENTS.ANSWER, (data) => {
+          handleAnswerRef.current(data);
+        });
+
+        socket.on(SOCKET_EVENTS.ICE_CANDIDATE, (data) => {
+          handleIceCandidateRef.current(data);
+        });
+
+        socket.on(SOCKET_EVENTS.USER_LEFT, ({ socketId, userName, replaced }) => {
+          if (!socketId) return;
+
+          removePeerRef.current(socketId);
+          if (!replaced) {
+            callbacksRef.current.onUserLeft?.(userName || "Participant");
+          }
+        });
+
+        socket.on(SOCKET_EVENTS.MEETING_ENDED, (payload) => {
+          if (!isMounted) return;
+          cleanupRef.current(false);
+          callbacksRef.current.onMeetingEnded?.(payload);
+        });
+
+        socket.on(SOCKET_EVENTS.MEETING_LOCK_CHANGED, ({ isLocked }) => {
+          if (!isMounted) return;
+          callbacksRef.current.onMeetingLockChanged?.(Boolean(isLocked), false);
+        });
+
+        socket.on(SOCKET_EVENTS.MEETING_ERROR, (errorPayload) => {
+          if (!isMounted) return;
+          cleanupRef.current(false);
+          callbacksRef.current.onMeetingError?.(errorPayload);
+        });
+
+        socket.on("disconnect", () => {
+          if (socketRef.current === socket) {
+            setIsConnected(false);
+          }
+        });
+
+        socket.on("connect_error", (error) => {
+          console.error("❌ Socket connection error:", error.message);
+        });
+
+        socket.connect();
+      } catch (error) {
+        console.error("❌ Camera/Microphone error:", error);
+        meetingStartedRef.current = false;
+
+        if (stream) {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+
+        callbacksRef.current.onMediaError?.(
+          "Could not access camera or microphone. Please check browser permissions.",
+        );
+      }
+    };
+
+    startMeeting();
+
+    return () => {
+      isMounted = false;
+      cleanupRef.current(true);
+    };
+  }, [meetingId]);
 
   return {
     localStream,
@@ -1091,14 +995,18 @@ const useWebRTC = (meetingId) => {
     remoteUsers,
 
     currentUser,
-    socket: socketRef.current,
+    socket: socketInstance,
 
     isMuted,
     isCameraOff,
+    isScreenSharing,
     isConnected,
 
     toggleMicrophone,
     toggleCamera,
+    toggleScreenShare,
+    startScreenShare,
+    stopScreenShare,
     leaveMeeting,
   };
 };

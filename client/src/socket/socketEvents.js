@@ -22,6 +22,8 @@ const SOCKET_EVENTS = {
   SCREEN_SHARE_STOPPED: "screen-share-stopped",
 
   MEETING_ENDED: "meeting-ended",
+  MEETING_LOCK_CHANGED: "meeting-lock-changed",
+  MEETING_ERROR: "meeting-error",
 };
 
 export default SOCKET_EVENTS;

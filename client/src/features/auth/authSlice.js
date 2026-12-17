@@ -83,6 +83,25 @@ export const getCurrentUser = createAsyncThunk(
 
 /*
 =====================================================
+UPDATE PROFILE
+=====================================================
+*/
+
+export const updateProfile = createAsyncThunk(
+  "auth/updateProfile",
+  async (payload, thunkAPI) => {
+    try {
+      return await authService.updateProfile(payload);
+    } catch (error) {
+      return thunkAPI.rejectWithValue(
+        error.response?.data?.message || "Unable to update profile",
+      );
+    }
+  },
+);
+
+/*
+=====================================================
 SLICE
 =====================================================
 */
@@ -187,6 +206,31 @@ const authSlice = createSlice({
         localStorage.removeItem("connectmeet_token");
 
         localStorage.removeItem("connectmeet_user");
+      });
+
+    /*
+    UPDATE PROFILE
+    */
+
+    builder
+      .addCase(updateProfile.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+
+      .addCase(updateProfile.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.user = action.payload.user;
+
+        localStorage.setItem(
+          "connectmeet_user",
+          JSON.stringify(action.payload.user),
+        );
+      })
+
+      .addCase(updateProfile.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error = action.payload;
       });
   },
 });

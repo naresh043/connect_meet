@@ -18,6 +18,12 @@ const authService = {
 
     return response.data;
   },
+
+  updateProfile: async (payload) => {
+    const response = await httpClient.patch("/auth/me", payload);
+
+    return response.data;
+  },
 };
 
 export default authService;
