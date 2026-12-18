@@ -2,6 +2,11 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const normalizeEmail = (email) =>
+  typeof email === "string" ? email.trim().toLowerCase() : "";
+
 /*
 =====================================================
 REGISTER USER
@@ -11,18 +16,40 @@ POST /api/auth/register
 
 const registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body || {};
 
-    // Check required fields
-    if (!name || !email || !password) {
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const cleanEmail = normalizeEmail(email);
+
+    if (!cleanName || !cleanEmail || typeof password !== "string" || !password) {
       return res.status(400).json({
         success: false,
         message: "Name, email and password are required",
       });
     }
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
+    if (cleanName.length > 80) {
+      return res.status(400).json({
+        success: false,
+        message: "Name cannot exceed 80 characters",
+      });
+    }
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid email address",
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 6 characters",
+      });
+    }
+
+    const existingUser = await User.findOne({ email: cleanEmail });
 
     if (existingUser) {
       return res.status(409).json({
@@ -31,13 +58,11 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create user
     const user = await User.create({
-      name,
-      email,
+      name: cleanName,
+      email: cleanEmail,
       password: hashedPassword,
     });
 
@@ -69,18 +94,17 @@ POST /api/auth/login
 
 const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
+    const cleanEmail = normalizeEmail(email);
 
-    // Check required fields
-    if (!email || !password) {
+    if (!cleanEmail || typeof password !== "string" || !password) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required",
       });
     }
 
-    // Find user
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       return res.status(401).json({
@@ -89,7 +113,6 @@ const loginUser = async (req, res) => {
       });
     }
 
-    // Compare password
     const isPasswordMatch = await bcrypt.compare(password, user.password);
 
     if (!isPasswordMatch) {
@@ -99,7 +122,6 @@ const loginUser = async (req, res) => {
       });
     }
 
-    // Generate JWT
     const token = jwt.sign(
       {
         userId: user._id,
@@ -176,9 +198,9 @@ PATCH /api/auth/me
 
 const updateProfile = async (req, res) => {
   try {
-    const { name } = req.body;
+    const { name } = req.body || {};
 
-    if (!name || !name.trim()) {
+    if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({
         success: false,
         message: "Name is required",

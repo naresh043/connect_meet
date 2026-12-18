@@ -2,12 +2,17 @@ import {
   AlertTriangle,
   CalendarClock,
   Home,
+  Keyboard,
   Loader2,
   Lock,
+  Mic,
   PhoneOff,
   Power,
   RefreshCw,
+  SlidersHorizontal,
+  Video,
   Wifi,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -38,6 +43,8 @@ const Meeting = () => {
   const [joinSettings, setJoinSettings] = useState({
     isMuted: false,
     isCameraOff: false,
+    audioDeviceId: "",
+    videoDeviceId: "",
   });
 
   const [meetingInfo, setMeetingInfo] = useState(null);
@@ -146,6 +153,8 @@ const Meeting = () => {
     setJoinSettings({
       isMuted: Boolean(settings?.isMuted),
       isCameraOff: Boolean(settings?.isCameraOff),
+      audioDeviceId: settings?.audioDeviceId || "",
+      videoDeviceId: settings?.videoDeviceId || "",
     });
     setHasJoined(true);
   }, []);
@@ -296,6 +305,9 @@ const MeetingRoom = ({
 
   const [showParticipants, setShowParticipants] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [showDeviceSettings, setShowDeviceSettings] = useState(false);
+  const [pinnedTileKey, setPinnedTileKey] = useState(null);
+  const [reactions, setReactions] = useState([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [systemEvents, setSystemEvents] = useState([]);
 
@@ -375,15 +387,69 @@ const MeetingRoom = ({
   );
 
   const handleUserLeft = useCallback(
-    (name) => {
-      pushSystemEvent(`${name} left the meeting`);
+    (name, { removed = false } = {}) => {
+      const label = removed
+        ? `${name} was removed from the meeting`
+        : `${name} left the meeting`;
+      pushSystemEvent(label);
       showToast({
-        type: "info",
-        title: `${name} left`,
+        type: removed ? "warning" : "info",
+        title: removed ? `${name} was removed` : `${name} left`,
       });
     },
     [pushSystemEvent, showToast],
   );
+
+  const handleHandRaiseChanged = useCallback(
+    ({ isLocal, isHandRaised: raised, userName }) => {
+      const label = isLocal
+        ? raised
+          ? "You raised your hand"
+          : "You lowered your hand"
+        : raised
+          ? `${userName} raised their hand`
+          : `${userName} lowered their hand`;
+
+      pushSystemEvent(label);
+
+      if (!isLocal && raised) {
+        showToast({
+          type: "info",
+          title: `${userName} raised hand`,
+        });
+      }
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleReactionReceived = useCallback((reaction) => {
+    setReactions((prev) => [...prev.slice(-7), reaction]);
+    window.setTimeout(() => {
+      setReactions((prev) => prev.filter((item) => item.id !== reaction.id));
+    }, 2600);
+  }, []);
+
+  const handleForceMuted = useCallback(
+    (byName) => {
+      pushSystemEvent(`You were muted by ${byName}`);
+      showToast({
+        type: "warning",
+        title: "Microphone muted",
+        description: `${byName} muted your microphone.`,
+      });
+    },
+    [pushSystemEvent, showToast],
+  );
+
+  const handleRemovedFromMeeting = useCallback(({ byName } = {}) => {
+    setShowLeaveConfirmation(false);
+    setShowDeviceSettings(false);
+    setMeetingEndedState({
+      byHost: true,
+      title: "Removed from meeting",
+      description: `${byName || "The host"} removed you from this meeting. Your audio and video have been disconnected.`,
+    });
+  }, []);
 
   const handleScreenShareChanged = useCallback(
     ({ isLocal, isScreenSharing: sharing, userName }) => {
@@ -427,14 +493,26 @@ const MeetingRoom = ({
     isMuted,
     isCameraOff,
     isScreenSharing,
+    isHandRaised,
     isConnected,
+    selectedAudioDeviceId,
+    selectedVideoDeviceId,
     toggleMicrophone,
     toggleCamera,
     toggleScreenShare,
+    toggleHandRaise,
+    sendReaction,
+    switchAudioDevice,
+    switchVideoDevice,
+    muteParticipant,
+    muteAllParticipants,
+    removeParticipant,
     leaveMeeting,
   } = useWebRTC(meetingId, {
     initialMuted: initialSettings.isMuted,
     initialCameraOff: initialSettings.isCameraOff,
+    initialAudioDeviceId: initialSettings.audioDeviceId,
+    initialVideoDeviceId: initialSettings.videoDeviceId,
     isHost,
     onMeetingEnded: handleRemoteMeetingEnded,
     onMeetingLockChanged: handleLockChanged,
@@ -442,6 +520,10 @@ const MeetingRoom = ({
     onUserJoined: handleUserJoined,
     onUserLeft: handleUserLeft,
     onScreenShareChanged: handleScreenShareChanged,
+    onHandRaiseChanged: handleHandRaiseChanged,
+    onReactionReceived: handleReactionReceived,
+    onForceMuted: handleForceMuted,
+    onRemovedFromMeeting: handleRemovedFromMeeting,
     onMediaError: handleMediaError,
   });
 
@@ -474,6 +556,65 @@ const MeetingRoom = ({
       return next;
     });
   }, []);
+
+  const handleTogglePin = useCallback((tileKey) => {
+    setPinnedTileKey((prev) => (prev === tileKey ? null : tileKey));
+  }, []);
+
+  // Keyboard shortcuts while in meeting room
+  useEffect(() => {
+    if (!isConnected || meetingEndedState) return;
+
+    const handleKeyDown = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const target = event.target;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      switch (event.key.toLowerCase()) {
+        case "m":
+          event.preventDefault();
+          toggleMicrophone();
+          break;
+        case "v":
+          event.preventDefault();
+          toggleCamera();
+          break;
+        case "h":
+          event.preventDefault();
+          toggleHandRaise();
+          break;
+        case "c":
+          event.preventDefault();
+          handleToggleChat();
+          break;
+        case "p":
+          event.preventDefault();
+          setShowParticipants((prev) => !prev);
+          break;
+        default:
+          break;
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [
+    isConnected,
+    meetingEndedState,
+    toggleMicrophone,
+    toggleCamera,
+    toggleHandRaise,
+    handleToggleChat,
+  ]);
 
   const handleToggleLock = useCallback(async () => {
     if (!isHost || isUpdatingLock) return;
@@ -653,7 +794,11 @@ const MeetingRoom = ({
           isMuted={isMuted}
           isCameraOff={isCameraOff}
           isScreenSharing={isScreenSharing}
+          isHandRaised={isHandRaised}
           isHost={isHost}
+          onMuteParticipant={muteParticipant}
+          onMuteAll={muteAllParticipants}
+          onRemoveParticipant={removeParticipant}
           onClose={() => setShowParticipants(false)}
         />
       )}
@@ -666,23 +811,59 @@ const MeetingRoom = ({
         isMuted={isMuted}
         isCameraOff={isCameraOff}
         isScreenSharing={isScreenSharing}
+        isHandRaised={isHandRaised}
         isHost={isHost}
         meetingId={meetingId}
+        pinnedTileKey={pinnedTileKey}
+        onTogglePin={handleTogglePin}
       />
+
+      {reactions.length > 0 && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-24 left-1/2 z-[120] flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 px-4"
+        >
+          {reactions.map((item) => (
+            <div
+              key={item.id}
+              className="animate-in fade-in-0 zoom-in-95 flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-sm shadow-lg backdrop-blur-md"
+            >
+              <span className="text-base leading-none">{item.emoji}</span>
+              <span className="max-w-28 truncate text-xs font-medium text-slate-200">
+                {item.userName}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <MeetingControls
         isMuted={isMuted}
         isCameraOff={isCameraOff}
         isScreenSharing={isScreenSharing}
+        isHandRaised={isHandRaised}
         isHost={isHost}
         unreadChatCount={unreadChatCount}
         onToggleMic={toggleMicrophone}
         onToggleCamera={toggleCamera}
         onToggleScreenShare={toggleScreenShare}
+        onToggleHandRaise={toggleHandRaise}
+        onSendReaction={sendReaction}
+        onOpenSettings={() => setShowDeviceSettings(true)}
         onLeave={handleLeaveRequest}
         onParticipants={() => setShowParticipants((previous) => !previous)}
         onChat={handleToggleChat}
       />
+
+      {showDeviceSettings && (
+        <DeviceSettingsModal
+          selectedAudioDeviceId={selectedAudioDeviceId}
+          selectedVideoDeviceId={selectedVideoDeviceId}
+          onSwitchAudio={switchAudioDevice}
+          onSwitchVideo={switchVideoDevice}
+          onClose={() => setShowDeviceSettings(false)}
+        />
+      )}
 
       {showChat && (
         <ChatPanel
@@ -784,20 +965,20 @@ const LeaveConfirmationModal = ({
       aria-modal="true"
       aria-labelledby="leave-meeting-title"
     >
-      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/50">
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/50">
         <div className="p-6">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-400">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
             <AlertTriangle size={22} />
           </div>
 
           <h2
             id="leave-meeting-title"
-            className="mt-5 text-lg font-semibold text-white"
+            className="mt-5 text-lg font-semibold text-slate-950 dark:text-white"
           >
             {isHost ? "Leave or end meeting?" : "Leave meeting?"}
           </h2>
 
-          <p className="mt-2 text-sm leading-6 text-slate-400">
+          <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
             {isHost
               ? "You can leave just for yourself, or end this meeting for every participant."
               : "Are you sure you want to leave this meeting? Your camera, microphone and connection will be disconnected."}
@@ -830,7 +1011,7 @@ const LeaveConfirmationModal = ({
                 type="button"
                 onClick={onCancel}
                 disabled={busy}
-                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-4 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 Cancel
               </button>
@@ -839,10 +1020,10 @@ const LeaveConfirmationModal = ({
                 type="button"
                 onClick={onConfirmLeave}
                 disabled={busy}
-                className={`flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   isHost
-                    ? "border border-slate-700 bg-slate-800 hover:bg-slate-700"
-                    : "bg-red-600 hover:bg-red-700"
+                    ? "border border-slate-200 bg-slate-100 text-slate-900 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                    : "bg-red-600 text-white hover:bg-red-700"
                 }`}
               >
                 {isLeaving ? (
@@ -857,6 +1038,178 @@ const LeaveConfirmationModal = ({
                   </>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/*
+ * =====================================================
+ * DEVICE SETTINGS & SHORTCUTS MODAL
+ * =====================================================
+ */
+
+const DeviceSettingsModal = ({
+  selectedAudioDeviceId,
+  selectedVideoDeviceId,
+  onSwitchAudio,
+  onSwitchVideo,
+  onClose,
+}) => {
+  const [audioDevices, setAudioDevices] = useState([]);
+  const [videoDevices, setVideoDevices] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadDevices = async () => {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        if (!active) return;
+        setAudioDevices(list.filter((d) => d.kind === "audioinput"));
+        setVideoDevices(list.filter((d) => d.kind === "videoinput"));
+      } catch {
+        // Ignore enumeration errors
+      }
+    };
+
+    loadDevices();
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      active = false;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
+
+  const shortcuts = [
+    { key: "M", label: "Mute / unmute microphone" },
+    { key: "V", label: "Turn camera on / off" },
+    { key: "H", label: "Raise / lower hand" },
+    { key: "C", label: "Toggle chat panel" },
+    { key: "P", label: "Toggle participants panel" },
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="device-settings-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/50"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+              <SlidersHorizontal size={17} />
+            </div>
+            <div>
+              <h2
+                id="device-settings-title"
+                className="text-sm font-bold text-slate-950 dark:text-white"
+              >
+                Meeting Settings
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Audio, video devices & keyboard shortcuts
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="space-y-5 p-5">
+          <div className="space-y-3">
+            <div>
+              <label
+                htmlFor="in-call-mic"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <Mic size={13} className="text-indigo-600 dark:text-indigo-400" />
+                Microphone
+              </label>
+              <select
+                id="in-call-mic"
+                value={selectedAudioDeviceId}
+                onChange={(e) => onSwitchAudio(e.target.value)}
+                disabled={audioDevices.length === 0}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+              >
+                {audioDevices.length === 0 ? (
+                  <option value="">Default microphone</option>
+                ) : (
+                  audioDevices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label || `Microphone ${idx + 1}`}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="in-call-cam"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <Video size={13} className="text-indigo-600 dark:text-indigo-400" />
+                Camera
+              </label>
+              <select
+                id="in-call-cam"
+                value={selectedVideoDeviceId}
+                onChange={(e) => onSwitchVideo(e.target.value)}
+                disabled={videoDevices.length === 0}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+              >
+                {videoDevices.length === 0 ? (
+                  <option value="">Default camera</option>
+                ) : (
+                  videoDevices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label || `Camera ${idx + 1}`}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <Keyboard size={13} className="text-indigo-600 dark:text-indigo-400" />
+              Keyboard shortcuts
+            </div>
+            <div className="space-y-1.5">
+              {shortcuts.map(({ key, label }) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400"
+                >
+                  <span>{label}</span>
+                  <kbd className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {key}
+                  </kbd>
+                </div>
+              ))}
             </div>
           </div>
         </div>

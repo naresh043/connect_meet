@@ -30,7 +30,7 @@ const ChatInput = ({ onSendMessage, disabled = false }) => {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="border-t border-slate-800 p-3">
+    <form onSubmit={handleSubmit} className="border-t border-slate-200 p-3 dark:border-slate-800">
       <div className="flex items-end gap-2">
         <textarea
           value={messageText}
@@ -47,15 +47,19 @@ const ChatInput = ({ onSendMessage, disabled = false }) => {
     flex-1
     resize-none
     rounded-xl
-    border border-slate-800
-    bg-slate-950
+    border border-slate-200
+    bg-slate-50
     px-3 py-2.5
-    text-sm text-white
+    text-sm text-slate-900
     outline-none
-    placeholder:text-slate-600
+    placeholder:text-slate-400
     focus:border-indigo-500
     disabled:cursor-not-allowed
     disabled:opacity-50
+    dark:border-slate-800
+    dark:bg-slate-950
+    dark:text-white
+    dark:placeholder:text-slate-600
   "
         />
 
@@ -85,7 +89,7 @@ const ChatInput = ({ onSendMessage, disabled = false }) => {
         </button>
       </div>
 
-      <p className="mt-1.5 px-1 text-[10px] text-slate-600">
+      <p className="mt-1.5 px-1 text-[10px] text-slate-400 dark:text-slate-600">
         Press Enter to send
       </p>
     </form>

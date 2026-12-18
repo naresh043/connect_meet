@@ -29,6 +29,11 @@ const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
   const [mediaError, setMediaError] = useState("");
   const [hasMedia, setHasMedia] = useState(false);
 
+  const [audioDevices, setAudioDevices] = useState([]);
+  const [videoDevices, setVideoDevices] = useState([]);
+  const [selectedAudioId, setSelectedAudioId] = useState("");
+  const [selectedVideoId, setSelectedVideoId] = useState("");
+
   /*
    * =====================================================
    * USER INFORMATION
@@ -164,6 +169,23 @@ const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
       }
 
       streamRef.current = stream;
+
+      const activeAudioId = stream.getAudioTracks()?.[0]?.getSettings?.()?.deviceId || "";
+      const activeVideoId = stream.getVideoTracks()?.[0]?.getSettings?.()?.deviceId || "";
+      if (activeAudioId) setSelectedAudioId(activeAudioId);
+      if (activeVideoId) setSelectedVideoId(activeVideoId);
+
+      if (navigator.mediaDevices?.enumerateDevices) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          if (mountedRef.current) {
+            setAudioDevices(devices.filter((d) => d.kind === "audioinput"));
+            setVideoDevices(devices.filter((d) => d.kind === "videoinput"));
+          }
+        } catch {
+          // Ignore device enumeration errors
+        }
+      }
 
       setHasMedia(true);
       setMediaError("");
@@ -323,6 +345,60 @@ const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
     initializeMedia();
   };
 
+  const handleDeviceChange = async (kind, deviceId) => {
+    if (!deviceId || !streamRef.current || !navigator.mediaDevices?.getUserMedia) {
+      return;
+    }
+
+    try {
+      const constraint =
+        kind === "audio"
+          ? { audio: { deviceId: { exact: deviceId } }, video: false }
+          : { video: { deviceId: { exact: deviceId } }, audio: false };
+
+      const newStream = await navigator.mediaDevices.getUserMedia(constraint);
+      if (!mountedRef.current) {
+        newStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const newTrack =
+        kind === "audio"
+          ? newStream.getAudioTracks()?.[0]
+          : newStream.getVideoTracks()?.[0];
+
+      if (!newTrack) {
+        newStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      if (kind === "audio") {
+        newTrack.enabled = !isMuted;
+        streamRef.current.getAudioTracks().forEach((t) => {
+          streamRef.current.removeTrack(t);
+          t.stop();
+        });
+        streamRef.current.addTrack(newTrack);
+        setSelectedAudioId(deviceId);
+      } else {
+        newTrack.enabled = !isCameraOff;
+        streamRef.current.getVideoTracks().forEach((t) => {
+          streamRef.current.removeTrack(t);
+          t.stop();
+        });
+        streamRef.current.addTrack(newTrack);
+        const refreshed = new MediaStream(streamRef.current.getTracks());
+        streamRef.current = refreshed;
+        if (videoRef.current && !isCameraOff) {
+          videoRef.current.srcObject = refreshed;
+        }
+        setSelectedVideoId(deviceId);
+      }
+    } catch (error) {
+      console.error("Preview device switch error:", error);
+    }
+  };
+
   /*
    * =====================================================
    * JOIN MEETING
@@ -346,6 +422,8 @@ const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
     const joinSettings = {
       isMuted,
       isCameraOff,
+      audioDeviceId: selectedAudioId,
+      videoDeviceId: selectedVideoId,
     };
 
     /*
@@ -976,6 +1054,56 @@ const PreJoinMeeting = ({ meetingId, meetingTitle, currentUser, onJoin }) => {
                     loading={isLoading}
                   />
                 </div>
+
+                {!isLoading && !mediaError && (audioDevices.length > 0 || videoDevices.length > 0) && (
+                  <div className="mt-4 space-y-2.5">
+                    {audioDevices.length > 0 && (
+                      <div>
+                        <label
+                          htmlFor="prejoin-mic-select"
+                          className="mb-1 block text-[11px] font-medium text-slate-400"
+                        >
+                          Microphone device
+                        </label>
+                        <select
+                          id="prejoin-mic-select"
+                          value={selectedAudioId}
+                          onChange={(e) => handleDeviceChange("audio", e.target.value)}
+                          className="h-9 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                        >
+                          {audioDevices.map((device, index) => (
+                            <option key={device.deviceId || index} value={device.deviceId}>
+                              {device.label || `Microphone ${index + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {videoDevices.length > 0 && (
+                      <div>
+                        <label
+                          htmlFor="prejoin-cam-select"
+                          className="mb-1 block text-[11px] font-medium text-slate-400"
+                        >
+                          Camera device
+                        </label>
+                        <select
+                          id="prejoin-cam-select"
+                          value={selectedVideoId}
+                          onChange={(e) => handleDeviceChange("video", e.target.value)}
+                          className="h-9 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                        >
+                          {videoDevices.map((device, index) => (
+                            <option key={device.deviceId || index} value={device.deviceId}>
+                              {device.label || `Camera ${index + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* =================================================

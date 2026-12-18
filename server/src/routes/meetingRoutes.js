@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const authMiddleware = require("../middleware/authMiddleware");
+const { createRateLimiter } = require("../middleware/rateLimitMiddleware");
 
 const {
   createMeeting,
@@ -15,6 +16,13 @@ const {
   toggleMeetingLock,
   getMeetingAnalytics,
 } = require("../controllers/meetingController");
+
+const createMeetingLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: "Too many meetings created. Please wait a few minutes.",
+  keyGenerator: (req) => req.user?.userId || req.ip,
+});
 
 /*
 =====================================================
@@ -30,31 +38,14 @@ MEETING ROUTES
 =====================================================
 */
 
-// Create meeting
-router.post("/", createMeeting);
-
-// Get my meetings
+router.post("/", createMeetingLimiter, createMeeting);
 router.get("/", getMyMeetings);
-
-// Get specific meeting
 router.get("/:meetingId", getMeeting);
-
-// Join meeting
 router.post("/:meetingId/join", joinMeeting);
-
-// Leave meeting
 router.post("/:meetingId/leave", leaveMeeting);
-
-// End meeting
 router.delete("/:meetingId", endMeeting);
-
-// Get participants
 router.get("/:meetingId/participants", getParticipants);
-
-// Get meeting analytics & attendance
 router.get("/:meetingId/analytics", getMeetingAnalytics);
-
-// Lock / unlock meeting
 router.patch("/:meetingId/lock", toggleMeetingLock);
 
 module.exports = router;

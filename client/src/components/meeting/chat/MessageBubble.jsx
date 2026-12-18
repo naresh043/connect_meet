@@ -30,7 +30,7 @@ const MessageBubble = ({ message, isOwnMessage }) => {
             ${
               isOwnMessage
                 ? "rounded-br-md bg-indigo-600 text-white"
-                : "rounded-bl-md bg-slate-800 text-slate-200"
+                : "rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
             }
           `}
         >
@@ -39,7 +39,7 @@ const MessageBubble = ({ message, isOwnMessage }) => {
           </p>
         </div>
 
-        <span className="mt-1 px-1 text-[10px] text-slate-600">
+        <span className="mt-1 px-1 text-[10px] text-slate-400 dark:text-slate-600">
           {formattedTime}
         </span>
       </div>

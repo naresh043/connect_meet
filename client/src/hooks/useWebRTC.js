@@ -8,6 +8,8 @@ const useWebRTC = (meetingId, options = {}) => {
   const {
     initialMuted = false,
     initialCameraOff = false,
+    initialAudioDeviceId = "",
+    initialVideoDeviceId = "",
     isHost = false,
     onMeetingEnded,
     onMeetingLockChanged,
@@ -15,6 +17,10 @@ const useWebRTC = (meetingId, options = {}) => {
     onUserJoined,
     onUserLeft,
     onScreenShareChanged,
+    onHandRaiseChanged,
+    onReactionReceived,
+    onForceMuted,
+    onRemovedFromMeeting,
     onMediaError,
   } = options;
 
@@ -50,7 +56,14 @@ const useWebRTC = (meetingId, options = {}) => {
   const [isMuted, setIsMuted] = useState(Boolean(initialMuted));
   const [isCameraOff, setIsCameraOff] = useState(Boolean(initialCameraOff));
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isHandRaised, setIsHandRaised] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState(
+    initialAudioDeviceId || "",
+  );
+  const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState(
+    initialVideoDeviceId || "",
+  );
 
   /*
   =====================================================
@@ -73,6 +86,9 @@ const useWebRTC = (meetingId, options = {}) => {
   const isMutedRef = useRef(Boolean(initialMuted));
   const isCameraOffRef = useRef(Boolean(initialCameraOff));
   const isScreenSharingRef = useRef(false);
+  const isHandRaisedRef = useRef(false);
+  const initialAudioDeviceIdRef = useRef(initialAudioDeviceId || "");
+  const initialVideoDeviceIdRef = useRef(initialVideoDeviceId || "");
 
   const callbacksRef = useRef({
     onMeetingEnded,
@@ -81,6 +97,10 @@ const useWebRTC = (meetingId, options = {}) => {
     onUserJoined,
     onUserLeft,
     onScreenShareChanged,
+    onHandRaiseChanged,
+    onReactionReceived,
+    onForceMuted,
+    onRemovedFromMeeting,
     onMediaError,
   });
 
@@ -92,6 +112,10 @@ const useWebRTC = (meetingId, options = {}) => {
       onUserJoined,
       onUserLeft,
       onScreenShareChanged,
+      onHandRaiseChanged,
+      onReactionReceived,
+      onForceMuted,
+      onRemovedFromMeeting,
       onMediaError,
     };
   }, [
@@ -101,6 +125,10 @@ const useWebRTC = (meetingId, options = {}) => {
     onUserJoined,
     onUserLeft,
     onScreenShareChanged,
+    onHandRaiseChanged,
+    onReactionReceived,
+    onForceMuted,
+    onRemovedFromMeeting,
     onMediaError,
   ]);
 
@@ -395,29 +423,34 @@ const useWebRTC = (meetingId, options = {}) => {
 
   /*
   =====================================================
-  REPLACE VIDEO TRACK ACROSS PEERS
+  REPLACE TRACK ACROSS PEERS
   =====================================================
   */
 
-  const replaceVideoTrackOnPeers = useCallback(async (newTrack) => {
+  const replaceTrackOnPeers = useCallback(async (kind, newTrack) => {
     const peerConnections = Object.values(peerConnectionsRef.current);
 
     await Promise.all(
       peerConnections.map(async (pc) => {
-        const videoSender = pc
+        const sender = pc
           .getSenders()
-          .find((sender) => sender.track?.kind === "video");
+          .find((item) => item.track?.kind === kind);
 
-        if (videoSender) {
+        if (sender) {
           try {
-            await videoSender.replaceTrack(newTrack);
+            await sender.replaceTrack(newTrack);
           } catch (error) {
-            console.error("❌ replaceTrack error:", error);
+            console.error(`❌ replaceTrack (${kind}) error:`, error);
           }
         }
       }),
     );
   }, []);
+
+  const replaceVideoTrackOnPeers = useCallback(
+    (newTrack) => replaceTrackOnPeers("video", newTrack),
+    [replaceTrackOnPeers],
+  );
 
   /*
   =====================================================
@@ -618,6 +651,193 @@ const useWebRTC = (meetingId, options = {}) => {
 
   /*
   =====================================================
+  SWITCH AUDIO / VIDEO DEVICE
+  =====================================================
+  */
+
+  const switchAudioDevice = useCallback(
+    async (deviceId) => {
+      if (!deviceId || !navigator.mediaDevices?.getUserMedia) return false;
+
+      try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: deviceId } },
+          video: false,
+        });
+
+        const newTrack = newStream.getAudioTracks()?.[0];
+        if (!newTrack) {
+          newStream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
+
+        newTrack.enabled = !isMutedRef.current;
+
+        const oldCameraStream = cameraStreamRef.current;
+        if (oldCameraStream) {
+          oldCameraStream.getAudioTracks().forEach((t) => {
+            oldCameraStream.removeTrack(t);
+            t.stop();
+          });
+          oldCameraStream.addTrack(newTrack);
+        }
+
+        if (
+          localStreamRef.current &&
+          localStreamRef.current !== oldCameraStream
+        ) {
+          localStreamRef.current.getAudioTracks().forEach((t) => {
+            localStreamRef.current.removeTrack(t);
+          });
+          localStreamRef.current.addTrack(newTrack);
+        }
+
+        await replaceTrackOnPeers("audio", newTrack);
+        setSelectedAudioDeviceId(deviceId);
+        return true;
+      } catch (error) {
+        console.error("❌ Switch audio device error:", error);
+        callbacksRef.current.onMediaError?.(
+          "Could not switch microphone. Please check device permissions.",
+        );
+        return false;
+      }
+    },
+    [replaceTrackOnPeers],
+  );
+
+  const switchVideoDevice = useCallback(
+    async (deviceId) => {
+      if (!deviceId || !navigator.mediaDevices?.getUserMedia) return false;
+
+      try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: deviceId } },
+          audio: false,
+        });
+
+        const newTrack = newStream.getVideoTracks()?.[0];
+        if (!newTrack) {
+          newStream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
+
+        newTrack.enabled = !isCameraOffRef.current;
+
+        const oldCameraStream = cameraStreamRef.current;
+        if (oldCameraStream) {
+          oldCameraStream.getVideoTracks().forEach((t) => {
+            oldCameraStream.removeTrack(t);
+            t.stop();
+          });
+          oldCameraStream.addTrack(newTrack);
+        }
+
+        if (!isScreenSharingRef.current) {
+          await replaceTrackOnPeers("video", newTrack);
+          const refreshedStream = oldCameraStream
+            ? new MediaStream(oldCameraStream.getTracks())
+            : new MediaStream([newTrack]);
+          cameraStreamRef.current = refreshedStream;
+          localStreamRef.current = refreshedStream;
+          setLocalStream(refreshedStream);
+        }
+
+        setSelectedVideoDeviceId(deviceId);
+        return true;
+      } catch (error) {
+        console.error("❌ Switch video device error:", error);
+        callbacksRef.current.onMediaError?.(
+          "Could not switch camera. Please check device permissions.",
+        );
+        return false;
+      }
+    },
+    [replaceTrackOnPeers],
+  );
+
+  /*
+  =====================================================
+  RAISE HAND, REACTIONS & HOST MODERATION
+  =====================================================
+  */
+
+  const toggleHandRaise = useCallback(() => {
+    const nextRaised = !isHandRaisedRef.current;
+    isHandRaisedRef.current = nextRaised;
+    setIsHandRaised(nextRaised);
+
+    const socket = socketRef.current;
+    if (socket && socket.connected && meetingId) {
+      socket.emit(SOCKET_EVENTS.HAND_RAISE_TOGGLE, {
+        meetingId,
+        isHandRaised: nextRaised,
+      });
+    }
+
+    callbacksRef.current.onHandRaiseChanged?.({
+      isLocal: true,
+      isHandRaised: nextRaised,
+      userName: currentUserRef.current?.name || "You",
+    });
+  }, [meetingId]);
+
+  const sendReaction = useCallback(
+    (emoji) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !meetingId || !emoji) {
+        return;
+      }
+
+      socket.emit(SOCKET_EVENTS.MEETING_REACTION, {
+        meetingId,
+        emoji,
+      });
+    },
+    [meetingId],
+  );
+
+  const muteParticipant = useCallback(
+    (targetSocketId) => {
+      const socket = socketRef.current;
+      if (!isHostRef.current || !socket?.connected || !meetingId || !targetSocketId) {
+        return;
+      }
+
+      socket.emit(SOCKET_EVENTS.HOST_MUTE_PARTICIPANT, {
+        meetingId,
+        targetSocketId,
+      });
+    },
+    [meetingId],
+  );
+
+  const muteAllParticipants = useCallback(() => {
+    const socket = socketRef.current;
+    if (!isHostRef.current || !socket?.connected || !meetingId) {
+      return;
+    }
+
+    socket.emit(SOCKET_EVENTS.HOST_MUTE_ALL, { meetingId });
+  }, [meetingId]);
+
+  const removeParticipant = useCallback(
+    (targetSocketId) => {
+      const socket = socketRef.current;
+      if (!isHostRef.current || !socket?.connected || !meetingId || !targetSocketId) {
+        return;
+      }
+
+      socket.emit(SOCKET_EVENTS.HOST_REMOVE_PARTICIPANT, {
+        meetingId,
+        targetSocketId,
+      });
+    },
+    [meetingId],
+  );
+
+  /*
+  =====================================================
   CLEANUP / LEAVE MEETING
   =====================================================
   */
@@ -675,7 +895,9 @@ const useWebRTC = (meetingId, options = {}) => {
       }
 
       isScreenSharingRef.current = false;
+      isHandRaisedRef.current = false;
       setIsScreenSharing(false);
+      setIsHandRaised(false);
       setLocalStream(null);
       setRemoteStreams({});
       setRemoteUsers({});
@@ -742,15 +964,27 @@ const useWebRTC = (meetingId, options = {}) => {
 
     const startMeeting = async () => {
       try {
+        const audioConstraint = initialAudioDeviceIdRef.current
+          ? { deviceId: { ideal: initialAudioDeviceIdRef.current } }
+          : true;
+        const videoConstraint = initialVideoDeviceIdRef.current
+          ? { deviceId: { ideal: initialVideoDeviceIdRef.current } }
+          : true;
+
         stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: true,
+          video: videoConstraint,
+          audio: audioConstraint,
         });
 
         if (!isMounted) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
+
+        const activeAudioId = stream.getAudioTracks()?.[0]?.getSettings?.()?.deviceId;
+        const activeVideoId = stream.getVideoTracks()?.[0]?.getSettings?.()?.deviceId;
+        if (activeAudioId) setSelectedAudioDeviceId(activeAudioId);
+        if (activeVideoId) setSelectedVideoDeviceId(activeVideoId);
 
         // Apply pre-join audio/video settings
         stream.getAudioTracks().forEach((track) => {
@@ -784,6 +1018,7 @@ const useWebRTC = (meetingId, options = {}) => {
               isMuted: isMutedRef.current,
               isCameraOff: isCameraOffRef.current,
               isScreenSharing: isScreenSharingRef.current,
+              isHandRaised: isHandRaisedRef.current,
             },
           });
         });
@@ -813,6 +1048,7 @@ const useWebRTC = (meetingId, options = {}) => {
                 isMuted: Boolean(remoteUser?.isMuted),
                 isCameraOff: Boolean(remoteUser?.isCameraOff),
                 isScreenSharing: Boolean(remoteUser?.isScreenSharing),
+                isHandRaised: Boolean(remoteUser?.isHandRaised),
               },
             }));
 
@@ -833,6 +1069,7 @@ const useWebRTC = (meetingId, options = {}) => {
               isMuted: Boolean(user?.isMuted),
               isCameraOff: Boolean(user?.isCameraOff),
               isScreenSharing: Boolean(user?.isScreenSharing),
+              isHandRaised: Boolean(user?.isHandRaised),
             },
           }));
 
@@ -918,6 +1155,57 @@ const useWebRTC = (meetingId, options = {}) => {
           },
         );
 
+        socket.on(
+          SOCKET_EVENTS.HAND_RAISE_TOGGLE,
+          ({ socketId, isHandRaised: raised, userName }) => {
+            if (!isMounted || !socketId) return;
+
+            setRemoteUsers((previous) => {
+              if (!previous[socketId]) return previous;
+              return {
+                ...previous,
+                [socketId]: {
+                  ...previous[socketId],
+                  isHandRaised: Boolean(raised),
+                },
+              };
+            });
+
+            callbacksRef.current.onHandRaiseChanged?.({
+              isLocal: false,
+              isHandRaised: Boolean(raised),
+              userName: userName || "Participant",
+            });
+          },
+        );
+
+        socket.on(SOCKET_EVENTS.MEETING_REACTION, (reaction) => {
+          if (!isMounted || !reaction?.emoji) return;
+          callbacksRef.current.onReactionReceived?.(reaction);
+        });
+
+        socket.on(SOCKET_EVENTS.FORCE_MUTED, ({ byName } = {}) => {
+          if (!isMounted) return;
+
+          const activeStream = cameraStreamRef.current || localStreamRef.current;
+          if (activeStream) {
+            activeStream.getAudioTracks().forEach((track) => {
+              track.enabled = false;
+            });
+          }
+
+          isMutedRef.current = true;
+          setIsMuted(true);
+
+          callbacksRef.current.onForceMuted?.(byName || "Host");
+        });
+
+        socket.on(SOCKET_EVENTS.PARTICIPANT_REMOVED, (payload) => {
+          if (!isMounted) return;
+          cleanupRef.current(false);
+          callbacksRef.current.onRemovedFromMeeting?.(payload);
+        });
+
         socket.on(SOCKET_EVENTS.OFFER, (data) => {
           handleOfferRef.current(data);
         });
@@ -930,12 +1218,14 @@ const useWebRTC = (meetingId, options = {}) => {
           handleIceCandidateRef.current(data);
         });
 
-        socket.on(SOCKET_EVENTS.USER_LEFT, ({ socketId, userName, replaced }) => {
+        socket.on(SOCKET_EVENTS.USER_LEFT, ({ socketId, userName, replaced, removed }) => {
           if (!socketId) return;
 
           removePeerRef.current(socketId);
           if (!replaced) {
-            callbacksRef.current.onUserLeft?.(userName || "Participant");
+            callbacksRef.current.onUserLeft?.(userName || "Participant", {
+              removed: Boolean(removed),
+            });
           }
         });
 
@@ -1000,13 +1290,23 @@ const useWebRTC = (meetingId, options = {}) => {
     isMuted,
     isCameraOff,
     isScreenSharing,
+    isHandRaised,
     isConnected,
+    selectedAudioDeviceId,
+    selectedVideoDeviceId,
 
     toggleMicrophone,
     toggleCamera,
     toggleScreenShare,
     startScreenShare,
     stopScreenShare,
+    toggleHandRaise,
+    sendReaction,
+    switchAudioDevice,
+    switchVideoDevice,
+    muteParticipant,
+    muteAllParticipants,
+    removeParticipant,
     leaveMeeting,
   };
 };

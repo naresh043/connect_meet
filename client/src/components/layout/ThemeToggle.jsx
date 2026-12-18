@@ -8,8 +8,8 @@ export const ThemeToggle = ({ className = "" }) => {
     <button
       type="button"
       onClick={toggleTheme}
-      title={isDark ? "Switch to light theme" : "Switch to dark theme"}
-      aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
       className={`
         inline-flex h-9 w-9 cursor-pointer items-center justify-center
         rounded-xl border border-slate-200 bg-white text-slate-600

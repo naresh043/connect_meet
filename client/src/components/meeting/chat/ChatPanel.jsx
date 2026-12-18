@@ -247,8 +247,8 @@ const ChatPanel = ({
     <aside
       className="
         fixed z-[150] flex flex-col overflow-hidden
-        border border-slate-800 bg-slate-900
-        shadow-2xl shadow-black/50
+        border border-slate-200 bg-white
+        shadow-2xl shadow-slate-900/15
         inset-x-2 bottom-20 top-20
         w-auto rounded-2xl
         sm:left-auto
@@ -260,6 +260,8 @@ const ChatPanel = ({
         md:right-5
         md:w-[380px]
         md:max-w-[380px]
+        dark:border-slate-800 dark:bg-slate-900
+        dark:shadow-black/50
       "
       aria-label="Meeting chat"
     >
@@ -273,10 +275,13 @@ const ChatPanel = ({
         <div
           className="
             shrink-0
-            border-b border-red-500/10
-            bg-red-500/5
+            border-b border-red-200
+            bg-red-50
             px-4 py-2
-            text-xs text-red-400
+            text-xs text-red-600
+            dark:border-red-500/10
+            dark:bg-red-500/5
+            dark:text-red-400
           "
         >
           {chatError}
@@ -289,10 +294,11 @@ const ChatPanel = ({
         <div
           className="
             shrink-0
-            border-b border-slate-800
+            border-b border-slate-200
             px-4 py-2
             text-center
             text-xs text-slate-500
+            dark:border-slate-800
           "
         >
           Loading chat history...

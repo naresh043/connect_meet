@@ -225,17 +225,18 @@ const MessageList = ({
                 items-center
                 justify-center
                 rounded-full
-                bg-slate-800
+                bg-slate-100
+                dark:bg-slate-800
               "
             >
               <span className="text-lg">💬</span>
             </div>
 
-            <h3 className="text-sm font-medium text-slate-300">
+            <h3 className="text-sm font-medium text-slate-700 dark:text-slate-300">
               No messages yet
             </h3>
 
-            <p className="mt-1 text-xs text-slate-600">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-600">
               Start the conversation.
             </p>
           </div>
@@ -269,12 +270,14 @@ const MessageList = ({
             className="
               rounded-lg
               border
-              border-slate-800
-              bg-slate-950
+              border-slate-200
+              bg-slate-50
               px-3
               py-1.5
               text-[11px]
               text-slate-500
+              dark:border-slate-800
+              dark:bg-slate-950
             "
           >
             Loading older messages...
@@ -289,7 +292,8 @@ const MessageList = ({
           <span
             className="
                 text-[10px]
-                text-slate-600
+                text-slate-400
+                dark:text-slate-600
               "
           >
             Scroll up to load older messages
@@ -302,7 +306,7 @@ const MessageList = ({
           if (item.itemType === "system") {
             return (
               <div key={item.id} className="flex justify-center py-0.5">
-                <span className="rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1 text-[11px] text-slate-400">
+                <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/80 dark:text-slate-400">
                   {item.text}
                 </span>
               </div>

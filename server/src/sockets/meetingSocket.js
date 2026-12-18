@@ -73,8 +73,12 @@ const markParticipantLeft = async (meetingId, userId) => {
   }
 };
 
+const ALLOWED_REACTIONS = new Set(["👍", "👏", "❤️", "🎉", "😂", "😮"]);
+const REACTION_COOLDOWN_MS = 350;
+
 const meetingSocket = (io, socket) => {
   let currentMeetingId = null;
+  let lastReactionAt = 0;
 
   /**
    * =====================================================
@@ -185,6 +189,7 @@ const meetingSocket = (io, socket) => {
         isMuted: Boolean(user?.isMuted),
         isCameraOff: Boolean(user?.isCameraOff),
         isScreenSharing: Boolean(user?.isScreenSharing),
+        isHandRaised: Boolean(user?.isHandRaised),
       };
 
       /**
@@ -430,6 +435,199 @@ const meetingSocket = (io, socket) => {
 
   socket.on(SOCKET_EVENTS.SCREEN_SHARE_STARTED, handleScreenShareToggle(true));
   socket.on(SOCKET_EVENTS.SCREEN_SHARE_STOPPED, handleScreenShareToggle(false));
+
+  /**
+   * =====================================================
+   * RAISE / LOWER HAND
+   * =====================================================
+   */
+
+  socket.on(SOCKET_EVENTS.HAND_RAISE_TOGGLE, ({ meetingId, isHandRaised } = {}) => {
+    try {
+      const roomId = (meetingId || currentMeetingId || "").trim().toUpperCase();
+      if (!roomId || currentMeetingId !== roomId) {
+        return;
+      }
+
+      const nextRaised = Boolean(isHandRaised);
+      const participant = connectedUsers.get(socket.id);
+
+      if (participant) {
+        participant.user = {
+          ...participant.user,
+          isHandRaised: nextRaised,
+        };
+        connectedUsers.set(socket.id, participant);
+      }
+
+      socket.to(roomId).emit(SOCKET_EVENTS.HAND_RAISE_TOGGLE, {
+        socketId: socket.id,
+        isHandRaised: nextRaised,
+        userName: socket.data?.user?.name || "Participant",
+      });
+    } catch (error) {
+      console.error("❌ Hand raise toggle error:", error);
+    }
+  });
+
+  /**
+   * =====================================================
+   * LIVE EMOJI REACTIONS
+   * =====================================================
+   */
+
+  socket.on(SOCKET_EVENTS.MEETING_REACTION, ({ meetingId, emoji } = {}) => {
+    try {
+      const roomId = (meetingId || currentMeetingId || "").trim().toUpperCase();
+      if (!roomId || currentMeetingId !== roomId) {
+        return;
+      }
+
+      if (typeof emoji !== "string" || !ALLOWED_REACTIONS.has(emoji)) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastReactionAt < REACTION_COOLDOWN_MS) {
+        return;
+      }
+      lastReactionAt = now;
+
+      io.to(roomId).emit(SOCKET_EVENTS.MEETING_REACTION, {
+        id: `${socket.id}-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        socketId: socket.id,
+        userName: socket.data?.user?.name || "Participant",
+        emoji,
+        timestamp: now,
+      });
+    } catch (error) {
+      console.error("❌ Reaction error:", error);
+    }
+  });
+
+  /**
+   * =====================================================
+   * HOST MODERATION: MUTE PARTICIPANT / MUTE ALL / REMOVE
+   * =====================================================
+   */
+
+  socket.on(
+    SOCKET_EVENTS.HOST_MUTE_PARTICIPANT,
+    ({ meetingId, targetSocketId } = {}) => {
+      try {
+        const roomId = (meetingId || currentMeetingId || "").trim().toUpperCase();
+        if (!roomId || currentMeetingId !== roomId) return;
+        if (!socket.data?.user?.isHost) return;
+        if (!targetSocketId || targetSocketId === socket.id) return;
+
+        const targetParticipant = connectedUsers.get(targetSocketId);
+        if (!targetParticipant || targetParticipant.meetingId !== roomId) return;
+
+        targetParticipant.user = {
+          ...targetParticipant.user,
+          isMuted: true,
+        };
+        connectedUsers.set(targetSocketId, targetParticipant);
+
+        const targetSocket = io.sockets.sockets.get(targetSocketId);
+        if (targetSocket) {
+          targetSocket.emit(SOCKET_EVENTS.FORCE_MUTED, {
+            byName: socket.data.user.name || "Host",
+          });
+        }
+
+        io.to(roomId).emit(SOCKET_EVENTS.MIC_TOGGLE, {
+          socketId: targetSocketId,
+          isMuted: true,
+        });
+      } catch (error) {
+        console.error("❌ Host mute participant error:", error);
+      }
+    },
+  );
+
+  socket.on(SOCKET_EVENTS.HOST_MUTE_ALL, ({ meetingId } = {}) => {
+    try {
+      const roomId = (meetingId || currentMeetingId || "").trim().toUpperCase();
+      if (!roomId || currentMeetingId !== roomId) return;
+      if (!socket.data?.user?.isHost) return;
+
+      const room = io.sockets.adapter.rooms.get(roomId);
+      if (!room) return;
+
+      const hostName = socket.data.user.name || "Host";
+
+      room.forEach((memberSocketId) => {
+        if (memberSocketId === socket.id) return;
+
+        const participant = connectedUsers.get(memberSocketId);
+        if (!participant || participant.meetingId !== roomId) return;
+
+        participant.user = {
+          ...participant.user,
+          isMuted: true,
+        };
+        connectedUsers.set(memberSocketId, participant);
+
+        const targetSocket = io.sockets.sockets.get(memberSocketId);
+        if (targetSocket) {
+          targetSocket.emit(SOCKET_EVENTS.FORCE_MUTED, {
+            byName: hostName,
+            all: true,
+          });
+        }
+
+        io.to(roomId).emit(SOCKET_EVENTS.MIC_TOGGLE, {
+          socketId: memberSocketId,
+          isMuted: true,
+        });
+      });
+    } catch (error) {
+      console.error("❌ Host mute all error:", error);
+    }
+  });
+
+  socket.on(
+    SOCKET_EVENTS.HOST_REMOVE_PARTICIPANT,
+    async ({ meetingId, targetSocketId } = {}) => {
+      try {
+        const roomId = (meetingId || currentMeetingId || "").trim().toUpperCase();
+        if (!roomId || currentMeetingId !== roomId) return;
+        if (!socket.data?.user?.isHost) return;
+        if (!targetSocketId || targetSocketId === socket.id) return;
+
+        const targetParticipant = connectedUsers.get(targetSocketId);
+        if (!targetParticipant || targetParticipant.meetingId !== roomId) return;
+
+        const removedName = targetParticipant.user?.name || "Participant";
+        const targetUserId = getUserId(targetParticipant.user);
+
+        removeSocketFromIndexes(targetSocketId);
+
+        const targetSocket = io.sockets.sockets.get(targetSocketId);
+        if (targetSocket) {
+          targetSocket.data.replaced = true;
+          targetSocket.emit(SOCKET_EVENTS.PARTICIPANT_REMOVED, {
+            meetingId: roomId,
+            byName: socket.data.user.name || "Host",
+          });
+          targetSocket.leave(roomId);
+        }
+
+        io.to(roomId).emit(SOCKET_EVENTS.USER_LEFT, {
+          socketId: targetSocketId,
+          userName: removedName,
+          removed: true,
+        });
+
+        if (targetUserId) {
+          await markParticipantLeft(roomId, targetUserId);
+        }
+      } catch (error) {
+        console.error("❌ Host remove participant error:", error);
+      }
+    },
+  );
 
   /**
    * =====================================================

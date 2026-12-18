@@ -37,6 +37,16 @@ const SOCKET_EVENTS = {
   // =====================================================
   SCREEN_SHARE_STARTED: "screen-share-started",
   SCREEN_SHARE_STOPPED: "screen-share-stopped",
+  // =====================================================
+  // COLLABORATION & HOST MODERATION
+  // =====================================================
+  HAND_RAISE_TOGGLE: "hand-raise-toggle",
+  MEETING_REACTION: "meeting-reaction",
+  HOST_MUTE_PARTICIPANT: "host-mute-participant",
+  HOST_MUTE_ALL: "host-mute-all",
+  HOST_REMOVE_PARTICIPANT: "host-remove-participant",
+  FORCE_MUTED: "force-muted",
+  PARTICIPANT_REMOVED: "participant-removed",
 };
 
 module.exports = SOCKET_EVENTS;
